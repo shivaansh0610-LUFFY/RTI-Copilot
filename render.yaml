@@ -27,6 +27,9 @@ services:
         sync: false
       - key: CLOUDFLARE_API_TOKEN
         sync: false
+      # "Sign in with Google" (deploy/README.md). Not a secret, but each deployment has its own.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
       - key: LLM_MODEL
         value: openai/gpt-oss-120b
       - key: USE_LLM_DRAFTING

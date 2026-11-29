@@ -53,8 +53,9 @@ for the right ones and are not fobbed off.
    appeal. Registration number and dates stay as [placeholders]: the app never guesses them.
 9. **My RTIs.** The application is listed there. Enter today as the filing date: it shows
    "Reply due by ... (30 days left)" under a REPLY DUE date stamp, and after that the appeal
-   window. It is kept in this
-   browser only; nothing is sent anywhere.
+   window. The list
+   is kept in this browser; **Sign in with Google** (if set up) keeps it in an account instead, so
+   it opens on another device too, with the reply's findings and the appeal.
 
 ## If something goes wrong
 
@@ -67,4 +68,4 @@ for the right ones and are not fobbed off.
 ## Next steps to mention
 
 Reminders by SMS or email when a deadline nears, other authorities (MCD, NDMC, DJB) chosen
-from the location, accounts so the list follows you across devices, and deployment.
+from the location.

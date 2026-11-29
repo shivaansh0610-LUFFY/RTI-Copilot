@@ -82,8 +82,9 @@ Around it: a home page that tells the story in chapters (a slideshow of road pro
 the record that answers each, the five records Section 2(j) lets you ask for, a 30-second demo
 that plays on the application sheet, and polaroids of the problems PWD handles; the first step
 of the draft offers those problems as opening words), **My RTIs**
-(every draft kept in the browser, with the reply due date and the appeal window once the
-filing date is entered), and print / save as PDF for the draft and the appeal. Inputs are
+(every draft, with the reply due date and the appeal window once the filing date is entered, and
+the findings of each analysed reply), an optional **Sign in with Google** that keeps My RTIs in an
+account on any device (without it, the list stays in the browser), and print / save as PDF for the draft and the appeal. Inputs are
 size-limited on the API.
 
 The pages after the home page share its look (paper, ink blue, Khand titles; the colours and
@@ -102,8 +103,18 @@ The AI runs on Groq (`USE_LLM_DRAFTING`); without it every step falls back to te
 says so, never to invented content. `demo/DEMO.md` is a five-minute demo script, and
 `demo/sample-pio-reply.pdf` a made-up reply to try the analysis with.
 
-Next: deadline reminders by SMS or email, other authorities (MCD, NDMC, DJB), accounts, and
-deployment.
+### Accounts
+
+Signing in is optional. The browser gets an ID token from Google's button (whose script is loaded
+only when someone asks to sign in); the API checks its signature against Google's public keys, that
+it was made for this site, and that it has not expired, then gives the browser a random session
+token and stores only its hash (`app/services/google_identity.py`, `app/account_store.py`). Every
+account query is limited to the signed-in user's own rows. Each change is kept in the browser and
+sent a moment later, so a sleeping server loses nothing; the later change wins between devices
+(`src/account/store.ts`). Signing out removes the list from that browser. Photos, uploaded files,
+the name and address for the printed letter, and half-written applications are not saved.
+
+Next: deadline reminders by SMS or email, and other authorities (MCD, NDMC, DJB).
 
 ## Running locally
 
