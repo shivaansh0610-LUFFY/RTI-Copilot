@@ -18,7 +18,7 @@ settings the API loads the model itself, as on a laptop.
 
 Nothing goes live without passing the tests: Vercel builds the live site only from `main`, Render
 deploys only after the CI checks pass on `main` (`autoDeployTrigger: checksPass` in
-[`render.yaml`](../render.yaml)), and `main` only takes pull requests whose checks passed (step 6).
+[`render.yaml`](../render.yaml)), and `main` only takes pull requests whose checks passed (step 7).
 
 Keep every URL, key and token out of git: they go only into each service's settings, or into
 your own `.env` (which git ignores).
@@ -63,6 +63,8 @@ your own `.env` (which git ignores).
    | `LLM_API_KEY` | your Groq key |
    | `CLOUDFLARE_ACCOUNT_ID` | from step 2 |
    | `CLOUDFLARE_API_TOKEN` | from step 2 |
+
+   It also asks for `GOOGLE_CLIENT_ID`: leave it empty until step 6 (optional).
 
 4. Apply. The first build takes a few minutes. When it is live, the address Render shows plus
    `/health` answers `{"status":"ok"}`. This project's API is
@@ -111,7 +113,39 @@ request fails at once with "Failed to fetch", the site's address matches neither
 nor `CORS_ORIGIN_REGEX`. If requests fail only after a long wait, the server did not wake up:
 check its Logs in Render.
 
-## 6. Keep `main` tested
+## 6. Google sign-in (optional)
+
+Signing in keeps My RTIs in an account, on any device. Without these steps the site has no sign-in
+button and everything else works. It is free, and needs no card.
+
+1. At [console.cloud.google.com](https://console.cloud.google.com), make a project (any name).
+2. Open **Google Auth Platform** (search for it) and press **Get started**: app name `RTI Copilot`,
+   your email, audience **External**, and finish.
+3. **Branding**: Google needs these before it publishes. Application home page
+   `https://rti-copilot-app01.vercel.app`, privacy policy
+   `https://rti-copilot-app01.vercel.app/privacy.html` (`public/privacy.html`; it must be live
+   first), authorized domain `rti-copilot-app01.vercel.app`. No logo: a logo asks for a review.
+   Then **Audience**, **Publish app**, so anyone can sign in. Until it is published, only people
+   added under **Audience**, **Test users** can.
+4. **Clients**, **Create client**, type **Web application**. Under **Authorized JavaScript origins**
+   add each address the site is opened from, with no `/` at the end:
+   - `https://rti-copilot-app01.vercel.app`
+   - `http://localhost:5173` and `http://localhost` (for your laptop)
+
+   Leave the redirect URIs empty. Create, and copy the **Client ID** (it ends in
+   `.apps.googleusercontent.com`). The client secret is not used: do not put it anywhere.
+5. Render, the service, **Environment**: add `GOOGLE_CLIENT_ID` = the client id, and save.
+6. Vercel, **Settings**, **Environment Variables**: add `VITE_GOOGLE_CLIENT_ID` = the same client id
+   for **Production**, then **Redeploy** (it is built into the site).
+
+Preview addresses of Vercel are not in the list of origins, so signing in works only on the main
+address. If the button shows an error about the origin, the address is missing from step 4 (a new
+one takes a few minutes to work).
+
+What is kept: the name and email Google gives, a hash of each signed-in browser's session token
+(30 days), and the My RTIs entries. The tables are made by a migration when the API starts.
+
+## 7. Keep `main` tested
 
 In GitHub, Settings, Rules (or Branches), protect `main`: require a pull request, and require the
 checks **Frontend (lint, types, tests, build)** and **Backend (pytest, with PostgreSQL +
@@ -140,5 +174,6 @@ passing the tests.
   database migrations run when the API starts.
 - **Going back:** Vercel can promote an earlier deployment; Render can roll back to an earlier
   deploy (Events).
-- **Before a real launch:** there is no login (a case's link is its only key), and the AI
+- **Before a real launch:** signing in protects the saved My RTIs list, but a case on the server is
+  still protected only by its unguessable id, and the AI
   endpoints have no rate limit, so strangers could use up the free Groq and Cloudflare quotas.

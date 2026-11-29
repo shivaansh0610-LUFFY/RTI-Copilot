@@ -11,6 +11,6 @@ export default defineConfig({
     restoreMocks: true,
     // Tests run on the built-in mock data whatever the developer's own .env says, so a
     // VITE_API_URL set for local runs never makes them call a real backend.
-    env: { VITE_API_URL: '' },
+    env: { VITE_API_URL: '', VITE_GOOGLE_CLIENT_ID: '' },
   },
 })

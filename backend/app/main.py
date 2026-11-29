@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.routers import cases, drafting, geocode, responses, review
+from app.routers import accounts, cases, drafting, geocode, responses, review
 from app.services import embeddings, pwd_road_projects
 
 
@@ -37,6 +37,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(accounts.router)
 app.include_router(cases.router)
 app.include_router(drafting.router)
 app.include_router(geocode.router)

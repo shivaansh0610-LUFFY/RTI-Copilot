@@ -1,5 +1,6 @@
-import { Check, Copy, FileSearch, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Check, CloudOff, Copy, FileSearch, FileText, Info, Trash2, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import type { Account } from "../../account/api";
 import { PageContainer, PageHeader } from "../layout/Layout";
 import { deadlineStatus, formatDate, type TrackedRti } from "./tracking";
 
@@ -13,25 +14,92 @@ const SMALL_BUTTON =
 // My RTIs as a ruled register, with each deadline as a date stamp.
 export default function MyRtis({
   rtis,
+  account,
+  unsaved = false,
+  notice,
+  signInButton,
+  onDismissNotice,
   onUpdate,
   onDelete,
   onAnalyse,
+  onOpenReply,
   onStart,
 }: {
   rtis: TrackedRti[];
+  // Who is signed in; the list is then kept in their account.
+  account?: Account;
+  // Signed in, but the latest changes could not be sent to the account yet.
+  unsaved?: boolean;
+  notice?: string;
+  // Present when signed out and signing in is possible.
+  signInButton?: ReactNode;
+  onDismissNotice?: () => void;
   onUpdate: (rti: TrackedRti) => void;
   onDelete: (key: string) => void;
   onAnalyse: (rti: TrackedRti) => void;
+  onOpenReply: (rti: TrackedRti) => void;
   onStart: () => void;
 }) {
   return (
     <PageContainer>
       <PageHeader
-        eyebrow="Saved in this browser only"
+        eyebrow={
+          account ? (
+            <span className={"flex items-center gap-2 " + (unsaved ? "text-[#8a4b08]" : "text-leaf")}>
+              {unsaved ? <CloudOff size={15} /> : <Check size={15} strokeWidth={2.6} />}
+              {unsaved ? "Latest changes not saved yet" : "Saved to your account"}
+            </span>
+          ) : (
+            "Saved in this browser only"
+          )
+        }
         title="My RTIs"
         accent="RTIs"
-        intro="After you file, add the date and registration number to see when the reply is due and until when you can appeal."
+        intro={
+          account
+            ? `Signed in as ${account.email}. Sign in on any phone or laptop and this same list is there, with every date, registration number and reply.`
+            : "After you file, add the date and registration number to see when the reply is due and until when you can appeal."
+        }
       />
+
+      {notice && (
+        <p
+          role="status"
+          className="flex items-center gap-3 rounded-lg border border-[#9fd5ae] bg-leaf-wash py-2 pl-4 pr-2 text-[14.5px] text-[#14532d]"
+        >
+          <Info size={18} className="shrink-0" />
+          <span className="flex-1 py-1">{notice}</span>
+          <button
+            type="button"
+            onClick={onDismissNotice}
+            aria-label="Dismiss"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-ink/5"
+          >
+            <X size={16} />
+          </button>
+        </p>
+      )}
+
+      {signInButton && (
+        <section
+          aria-labelledby="sign-in-invite"
+          className="flex flex-col items-start gap-5 rounded-[10px] border border-[#c9d3ee] bg-[#f3f6fd] px-6 py-6 sm:px-8 lg:flex-row lg:items-center lg:justify-between lg:gap-8"
+        >
+          <div>
+            <h2 id="sign-in-invite" className="font-title text-[28px] font-bold uppercase leading-[0.95] text-ink-blue sm:text-[32px]">
+              Keep your RTIs on every device
+            </h2>
+            <p className="mt-2 max-w-[44em] text-[15px] leading-relaxed text-ink-2">
+              Sign in with Google and this list is saved to your account: open it on your phone or any laptop.
+              Everything else works the same without signing in.
+            </p>
+            <p className="mt-2 max-w-[44em] text-[13px] leading-relaxed text-muted">
+              We keep your name and email, and this list. RTI Copilot never files or sends anything for you.
+            </p>
+          </div>
+          {signInButton}
+        </section>
+      )}
 
       {rtis.length === 0 ? (
         <div className="paper-sheet flex flex-col items-start gap-4 px-6 py-8 sm:px-8">
@@ -63,12 +131,22 @@ export default function MyRtis({
                 onUpdate={onUpdate}
                 onDelete={() => onDelete(rti.key)}
                 onAnalyse={() => onAnalyse(rti)}
+                onOpenReply={() => onOpenReply(rti)}
+                inAccount={Boolean(account)}
               />
             ))}
           </ol>
         </div>
       )}
-      <p className="font-hand text-[19px] text-brown">Nothing here leaves your browser.</p>
+      <p className="font-hand text-[19px] text-brown">
+        {account
+          ? unsaved
+            ? "The server can't be reached. Your changes are kept in this browser and sent as soon as it can."
+            : "Saved to your account: it shows on every device where you sign in."
+          : signInButton
+            ? "This list lives only in this browser until you sign in."
+            : "This list lives only in this browser."}
+      </p>
     </PageContainer>
   );
 }
@@ -79,15 +157,20 @@ function RtiRow({
   onUpdate,
   onDelete,
   onAnalyse,
+  onOpenReply,
+  inAccount,
 }: {
   n: number;
   rti: TrackedRti;
   onUpdate: (rti: TrackedRti) => void;
   onDelete: () => void;
   onAnalyse: () => void;
+  onOpenReply: () => void;
+  inAccount: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const status = deadlineStatus(rti.filedOn);
+  const points = rti.requests.length;
   const today = new Date().toISOString().slice(0, 10);
 
   function copyDraft() {
@@ -109,8 +192,9 @@ function RtiRow({
         <p className="font-title text-xl font-bold leading-none text-ink-blue xl:hidden">No. {n}</p>
         <h2 className="mt-1.5 font-serif text-[16.5px] font-semibold leading-snug text-ink xl:mt-0">{rti.title}</h2>
         <p className="mt-1 text-[13px] text-muted">
-          Drafted {formatDate(new Date(rti.createdAt))} · {rti.requests.length} request
-          {rti.requests.length === 1 ? "" : "s"}
+          {rti.draftText ? "Drafted" : "Added"} {formatDate(new Date(rti.createdAt))} · {points}{" "}
+          {rti.draftText ? "request" : "point"}
+          {points === 1 ? "" : "s"}
         </p>
       </div>
 
@@ -140,28 +224,43 @@ function RtiRow({
       </div>
 
       <div className="xl:px-3.5 xl:py-5">
-        <DeadlineStamp status={status} />
-        <DeadlineNote status={status} />
+        {rti.reply ? (
+          <ReplyNote analysedAt={rti.reply.analysedAt} hasAppeal={Boolean(rti.reply.appealText)} />
+        ) : (
+          <>
+            <DeadlineStamp status={status} />
+            <DeadlineNote status={status} />
+          </>
+        )}
       </div>
 
       <div className="flex flex-wrap gap-2 xl:flex-col xl:items-stretch xl:px-4 xl:py-5">
-        <button type="button" onClick={onAnalyse} className={SMALL_BUTTON + " bg-ink-blue font-semibold text-white hover:bg-ink-blue-deep"}>
-          <FileSearch size={15} />
-          Analyse the reply
-        </button>
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={copyDraft}
-            className={SMALL_BUTTON + " flex-1 border border-ink font-medium text-ink hover:bg-ink/5"}
-          >
-            {copied ? <Check size={15} /> : <Copy size={15} />}
-            {copied ? "Copied" : "Copy draft"}
+        {rti.reply ? (
+          <button type="button" onClick={onOpenReply} className={SMALL_BUTTON + " bg-ink-blue font-semibold text-white hover:bg-ink-blue-deep"}>
+            <FileText size={15} />
+            Open the findings
           </button>
+        ) : (
+          <button type="button" onClick={onAnalyse} className={SMALL_BUTTON + " bg-ink-blue font-semibold text-white hover:bg-ink-blue-deep"}>
+            <FileSearch size={15} />
+            Analyse the reply
+          </button>
+        )}
+        <div className="flex gap-2">
+          {rti.draftText && (
+            <button
+              type="button"
+              onClick={copyDraft}
+              className={SMALL_BUTTON + " flex-1 border border-ink font-medium text-ink hover:bg-ink/5"}
+            >
+              {copied ? <Check size={15} /> : <Copy size={15} />}
+              {copied ? "Copied" : "Copy draft"}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
-              if (window.confirm("Delete this application from this browser?")) onDelete();
+              if (window.confirm(`Delete this ${inAccount ? "from your account, on every device" : "application from this browser"}?`)) onDelete();
             }}
             aria-label={`Delete "${rti.title}"`}
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-faint hover:bg-ink/5 hover:text-stamp"
@@ -169,6 +268,15 @@ function RtiRow({
             <Trash2 size={16} />
           </button>
         </div>
+        {rti.reply && rti.draftText && (
+          <button
+            type="button"
+            onClick={onAnalyse}
+            className="min-h-9 text-[13px] font-medium text-ink-blue underline underline-offset-2 hover:text-ink-blue-deep"
+          >
+            Analyse another reply
+          </button>
+        )}
       </div>
     </li>
   );
@@ -190,6 +298,21 @@ function DeadlineStamp({ status }: { status: ReturnType<typeof deadlineStatus> }
     <span aria-hidden="true" className={"date-stamp " + colour}>
       {text}
     </span>
+  );
+}
+
+// A reply has come and been analysed: the reply deadline no longer matters, the appeal one does.
+function ReplyNote({ analysedAt, hasAppeal }: { analysedAt: string; hasAppeal: boolean }) {
+  return (
+    <>
+      <span aria-hidden="true" className="date-stamp text-leaf">
+        {hasAppeal ? "Appeal drafted" : "Reply analysed"}
+      </span>
+      <p className="mt-2.5 text-[13.5px] leading-relaxed text-ink-2">
+        {hasAppeal ? "Reply analysed and first appeal drafted." : `Reply analysed on ${formatDate(new Date(analysedAt))}.`}{" "}
+        A first appeal can be filed within 30 days of getting the reply.
+      </p>
+    </>
   );
 }
 

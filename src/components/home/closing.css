@@ -77,6 +77,12 @@
   max-width: 52em;
 }
 
+.story-footer-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .story-footer-name {
   font-family: var(--font-serif);
   font-weight: 600;

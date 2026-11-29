@@ -1,16 +1,27 @@
-import type { InformationRequest } from "../../types";
+import type { InformationRequest, ResponseAnalysis } from "../../types";
 
-// One application the citizen drafted, kept in this browser so they can come back when the
-// reply is due. Nothing here is sent anywhere.
+// The analysis of the PIO's reply, so its findings can be opened again without uploading it.
+// SavedReply and TrackedRti are mirrored in backend/app/schemas/accounts.py. Change both together.
+export interface SavedReply extends ResponseAnalysis {
+  fileName: string;
+  analysedAt: string; // ISO timestamp
+  direct?: boolean; // a reply to an RTI not drafted here
+  appealText?: string; // the first appeal, once drafted
+}
+
+// One application the citizen drafted (or whose reply they analysed), kept so they can come back
+// when the reply is due: in this browser, and in their account if they signed in (src/account).
 export interface TrackedRti {
   key: string; // the case id, or a local id when the app runs without a backend
   caseId?: string;
   title: string;
   createdAt: string; // ISO timestamp of the draft
+  updatedAt?: string; // ISO timestamp of the last change; missing on entries from before accounts
   requests: InformationRequest[];
-  draftText: string;
+  draftText: string; // empty for a reply to an RTI not drafted here
   filedOn?: string; // YYYY-MM-DD, entered by the citizen after filing
   registrationNo?: string;
+  reply?: SavedReply;
 }
 
 const STORAGE_KEY = "rti-copilot:my-rtis";
@@ -48,13 +59,30 @@ export function titleFrom(grievance: string): string {
   return sentence.length > 90 ? `${sentence.slice(0, 87).trimEnd()}…` : sentence || "RTI application";
 }
 
-// Insert, or replace the entry with the same key (keeping what the citizen entered about filing).
+// Insert, or replace the entry with the same key (keeping what the citizen entered about filing,
+// and the reply already analysed).
 export function upsertRti(rtis: TrackedRti[], next: TrackedRti): TrackedRti[] {
   const existing = rtis.find((rti) => rti.key === next.key);
   const merged = existing
-    ? { ...next, filedOn: existing.filedOn, registrationNo: existing.registrationNo }
+    ? {
+        ...next,
+        filedOn: existing.filedOn,
+        registrationNo: existing.registrationNo,
+        reply: next.reply ?? existing.reply,
+      }
     : next;
   return [merged, ...rtis.filter((rti) => rti.key !== next.key)];
+}
+
+// A very long reply would not fit the browser's storage or the account's limit: then only the
+// lines its findings rest on are kept.
+const MAX_REPLY_CHARS = 100_000;
+
+export function storableReply(reply: SavedReply): SavedReply {
+  const length = reply.passages.reduce((total, passage) => total + passage.text.length, 0);
+  if (length <= MAX_REPLY_CHARS) return reply;
+  const cited = new Set(reply.results.flatMap((result) => result.evidence.map((passage) => passage.id)));
+  return { ...reply, passages: reply.passages.filter((passage) => cited.has(passage.id)) };
 }
 
 function addDays(isoDate: string, days: number): Date {
