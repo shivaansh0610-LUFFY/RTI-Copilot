@@ -66,7 +66,10 @@ export function StoryFooter() {
             </p>
             <p>Your photo stays on your device; your description is sent to the AI service that writes the drafts.</p>
           </div>
-          <p className="story-footer-name">RTI Copilot</p>
+          <div className="story-footer-side">
+            <p className="story-footer-name">RTI Copilot</p>
+            <a href="/privacy.html">Privacy</a>
+          </div>
         </div>
         <p className="story-footer-credits">
           Photos via Wikimedia Commons, some cropped.{" "}

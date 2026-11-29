@@ -146,7 +146,8 @@ export function UploadStep({
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-[13px] text-muted">
-          The reply is read on the server to analyse it, and is not stored.
+          The file is read on the server to analyse it, and is not stored. Its findings are kept in My
+          RTIs.
         </p>
 
         {processingFailed ? (
@@ -390,9 +391,12 @@ export function SummaryStep({
   results,
   onFileFollowUp,
   onDraftAppeal,
+  draftedAppeal = "",
 }: {
   requests: InformationRequest[];
   results: Record<string, ClassificationResult>;
+  // The appeal already drafted from these findings, if any.
+  draftedAppeal?: string;
   onFileFollowUp: (followUp: FollowUpContext) => void;
   // Absent in demo mode, where there is no backend to draft with.
   onDraftAppeal?: (items: AppealItem[]) => Promise<string>;
@@ -424,7 +428,7 @@ export function SummaryStep({
     });
   }
 
-  const [appealText, setAppealText] = useState("");
+  const [appealText, setAppealText] = useState(draftedAppeal);
   const [appealError, setAppealError] = useState("");
   const [isDraftingAppeal, setIsDraftingAppeal] = useState(false);
   const [appealCopied, setAppealCopied] = useState(false);

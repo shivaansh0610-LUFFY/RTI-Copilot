@@ -8,6 +8,7 @@ import type {
   InformationRequest,
   ResponsePassage,
 } from "../../types";
+import type { SavedReply } from "../tracker/tracking";
 import { ANALYSIS_STEPS, MOCK_ORIGINAL_REQUESTS, type StepId } from "./constants";
 import {
   alignRequests,
@@ -34,12 +35,21 @@ import { PrimaryButton, SecondaryButton } from "./ui";
 // that case's requests. Otherwise the wizard shows its fixed sample data, and says so.
 export default function ResponseAnalysisWizard({
   filedCase,
+  savedReply,
   onFileFollowUp,
+  onAnalysed,
+  onAppealDrafted,
 }: {
   filedCase?: FiledCase;
+  // An analysis kept in My RTIs, of `filedCase`'s reply: opens at its findings.
+  savedReply?: SavedReply;
   onFileFollowUp: (followUp: FollowUpContext) => void;
+  // Told each finished real analysis, and each appeal drafted from it, for My RTIs.
+  onAnalysed?: (caseId: string, requests: InformationRequest[], reply: SavedReply) => void;
+  onAppealDrafted?: (caseId: string, appealText: string) => void;
 }) {
-  const draftedCaseId = filedCase?.caseId;
+  // A saved reply to an RTI not drafted here is `filedCase` only to be opened again.
+  const draftedCaseId = savedReply?.direct ? undefined : filedCase?.caseId;
   // Someone who drafted here can still analyse a reply to a different RTI.
   const [otherRti, setOtherRti] = useState(false);
   const fromDraft = canAnalyseForReal(draftedCaseId) && !otherRti;
@@ -47,18 +57,23 @@ export default function ResponseAnalysisWizard({
   // the questions the citizen pastes or else the points read from the reply.
   const direct = !fromDraft && canAnalyseWithoutDraft();
   const isReal = fromDraft || direct;
-  const [directCaseId, setDirectCaseId] = useState<string>();
-  const [directRequests, setDirectRequests] = useState<InformationRequest[]>([]);
+  const [directCaseId, setDirectCaseId] = useState<string | undefined>(
+    savedReply?.direct ? filedCase?.caseId : undefined,
+  );
+  const [directRequests, setDirectRequests] = useState<InformationRequest[]>(
+    savedReply?.direct ? (filedCase?.requests ?? []) : [],
+  );
   const [questions, setQuestions] = useState("");
-  const [summary, setSummary] = useState<string>();
-  const [authority, setAuthority] = useState<string>();
-  const [partial, setPartial] = useState(false);
+  const [summary, setSummary] = useState<string | undefined>(savedReply?.summary);
+  const [authority, setAuthority] = useState<string | undefined>(savedReply?.authority);
+  const [partial, setPartial] = useState(Boolean(savedReply?.partial));
+  const [appealText, setAppealText] = useState(savedReply?.appealText ?? "");
   // No questions pasted: the findings are about points read from the reply, not the citizen's.
   const pointsFromReply = direct && directRequests.some((request) => request.category === "Point in the reply");
   const caseId = fromDraft ? draftedCaseId : directCaseId;
   const requests = fromDraft && filedCase ? filedCase.requests : direct ? directRequests : MOCK_ORIGINAL_REQUESTS;
 
-  const [step, setStep] = useState<StepId>("upload");
+  const [step, setStep] = useState<StepId>(savedReply ? "classify" : "upload");
   const stepIndex = ANALYSIS_STEPS.findIndex((s) => s.id === step);
 
   // A new step starts at its top; on a phone the Continue button is far down the previous one.
@@ -73,13 +88,15 @@ export default function ResponseAnalysisWizard({
     pages: number;
     passages: ResponsePassage[];
     ocrUsed: boolean;
-  } | null>(null);
+  } | null>(savedReply ?? null);
   // The real analysis returns every finding at once; the steps then show it in stages.
-  const [realResults, setRealResults] = useState<ClassificationResult[]>([]);
+  const [realResults, setRealResults] = useState<ClassificationResult[]>(savedReply?.results ?? []);
 
-  const [alignment, setAlignment] = useState<Record<string, ResponsePassage[]>>({});
-  const [classifications, setClassifications] = useState<Record<string, ClassificationResult>>(
-    {},
+  const [alignment, setAlignment] = useState<Record<string, ResponsePassage[]>>(() =>
+    Object.fromEntries((savedReply?.results ?? []).map((result) => [result.requestId, result.evidence])),
+  );
+  const [classifications, setClassifications] = useState<Record<string, ClassificationResult>>(() =>
+    Object.fromEntries((savedReply?.results ?? []).map((result) => [result.requestId, result])),
   );
 
   function selectFile(next: File | null) {
@@ -97,6 +114,7 @@ export default function ResponseAnalysisWizard({
   function startAgain() {
     if (ingestResult) setDirectCaseId(undefined);
     setIngestResult(null);
+    setAppealText("");
     setProcessingError("");
   }
 
@@ -104,6 +122,7 @@ export default function ResponseAnalysisWizard({
     setOtherRti(true);
     setDirectCaseId(undefined);
     setIngestResult(null);
+    setAppealText("");
     setProcessingError("");
   }
 
@@ -115,12 +134,18 @@ export default function ResponseAnalysisWizard({
       ? (fromDraft ? Promise.resolve(draftedCaseId!) : directCaseId ? Promise.resolve(directCaseId) : startReplyCase(questions))
           .then((id) => {
             if (direct) setDirectCaseId(id);
-            return analyseResponse(id, file, direct ? questions : undefined);
+            return analyseResponse(id, file, direct ? questions : undefined).then((analysis) => ({ id, analysis }));
           })
-          .then((analysis) => {
+          .then(({ id, analysis }) => {
             if (direct && analysis.results.length === 0) {
               throw new Error("We couldn't read the points of this reply. Paste what you asked, or try again in a minute.");
             }
+            onAnalysed?.(id, direct ? (analysis.requests ?? []) : requests, {
+              ...analysis,
+              fileName: file.name,
+              analysedAt: new Date().toISOString(),
+              direct: direct || undefined,
+            });
             setRealResults(analysis.results);
             if (direct) setDirectRequests(analysis.requests ?? []);
             setSummary(analysis.summary);
@@ -260,11 +285,17 @@ export default function ResponseAnalysisWizard({
               onDraftAppeal={
                 isReal && caseId
                   ? (items: AppealItem[]) =>
-                      direct
+                      (direct
                         ? draftAppeal(caseId, items, { authority, fromReply: pointsFromReply })
                         : draftAppeal(caseId, items)
+                      ).then((text) => {
+                        setAppealText(text);
+                        onAppealDrafted?.(caseId, text);
+                        return text;
+                      })
                   : undefined
               }
+              draftedAppeal={appealText}
             />
           )}
         </StepCardBody>

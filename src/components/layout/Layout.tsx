@@ -16,7 +16,7 @@ export function PageHeader({
   accent,
   intro,
 }: {
-  eyebrow: string;
+  eyebrow: ReactNode;
   title: string;
   accent?: string;
   intro?: ReactNode;
@@ -137,7 +137,7 @@ function Logo() {
           d="M6 22 .5 11.6V5.6h11v6zM4.5 12.2a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0zM5.4 13.7h1.2V21H5.4z"
         />
       </svg>
-      <span className="ml-1 -translate-y-px -rotate-[4deg] font-hand text-[18px] font-bold leading-none text-ink-blue sm:text-[22px]">
+      <span className="ml-1 hidden -translate-y-px -rotate-[4deg] font-hand text-[18px] font-bold leading-none text-ink-blue min-[350px]:block sm:text-[22px]">
         copilot
       </span>
     </span>
@@ -148,10 +148,13 @@ export function SiteHeader({
   view,
   rtiCount,
   onNavigate,
+  account,
 }: {
   view: View;
   rtiCount: number;
   onNavigate: (view: View) => void;
+  // The sign-in button or the account menu, after the pages. Absent when signing in is off.
+  account?: ReactNode;
 }) {
   return (
     <header className="sticky top-0 z-[1000] border-b border-[#e0d5be] bg-paper/95 backdrop-blur">
@@ -170,29 +173,36 @@ export function SiteHeader({
           <Logo />
           <span className="sr-only">RTI Copilot</span>
         </button>
-        <nav aria-label="Main" className="flex gap-0.5 sm:gap-1">
-          {NAV.map(({ view: target, icon: Icon, short, full }) => {
-            const count = target === "rtis" && rtiCount > 0 ? ` (${rtiCount})` : "";
-            const active = view === target;
-            return (
-              <button
-                key={target}
-                type="button"
-                onClick={() => onNavigate(target)}
-                aria-label={full + count}
-                aria-current={active ? "page" : undefined}
-                className={
-                  "flex min-h-9 items-center gap-1.5 whitespace-nowrap rounded-full px-2 text-[13px] font-medium transition-colors sm:min-h-10 sm:px-3.5 sm:text-[14.5px] " +
-                  (active ? "bg-ink-blue text-white" : "text-ink-3 hover:bg-ink/5")
-                }
-              >
-                <Icon size={16} className="hidden lg:block" />
-                <span className="sm:hidden">{short + count}</span>
-                <span className="hidden sm:inline">{full + count}</span>
-              </button>
-            );
-          })}
-        </nav>
+        <div className="flex min-w-0 items-center gap-1 sm:gap-2.5">
+          <nav aria-label="Main" className="flex gap-0.5 sm:gap-1">
+            {NAV.map(({ view: target, icon: Icon, short, full }) => {
+              const count = target === "rtis" && rtiCount > 0 ? ` (${rtiCount})` : "";
+              const active = view === target;
+              return (
+                <button
+                  key={target}
+                  type="button"
+                  onClick={() => onNavigate(target)}
+                  aria-label={full + count}
+                  aria-current={active ? "page" : undefined}
+                  className={
+                    "flex min-h-9 items-center gap-1.5 whitespace-nowrap rounded-full px-1.5 text-[12.5px] font-medium transition-colors min-[400px]:px-2 min-[400px]:text-[13px] sm:min-h-10 sm:px-3.5 sm:text-[14.5px] " +
+                    (active ? "bg-ink-blue text-white" : "text-ink-3 hover:bg-ink/5")
+                  }
+                >
+                  <Icon size={16} className="hidden lg:block" />
+                  <span className="md:hidden">
+                    {short}
+                    {/* No room for the count on the smallest phones; screen readers hear it anyway. */}
+                    <span className="hidden min-[400px]:inline">{count}</span>
+                  </span>
+                  <span className="hidden md:inline">{full + count}</span>
+                </button>
+              );
+            })}
+          </nav>
+          {account}
+        </div>
       </div>
     </header>
   );
@@ -211,7 +221,12 @@ export function SiteFooter() {
           </p>
           <p className="text-muted">Right to Information Act, 2005 · Public Works Department, Government of NCT of Delhi</p>
         </div>
-        <p className="shrink-0 font-serif font-semibold text-ink">RTI Copilot</p>
+        <div className="flex shrink-0 flex-col gap-2 sm:items-end">
+          <p className="font-serif font-semibold text-ink">RTI Copilot</p>
+          <a href="/privacy.html" className="underline underline-offset-2">
+            Privacy
+          </a>
+        </div>
       </div>
     </footer>
   );

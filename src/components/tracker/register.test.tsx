@@ -21,7 +21,7 @@ const entry = (key: string, title: string, filedOn?: string): TrackedRti => ({
 test("the register numbers the oldest first and stamps each deadline", () => {
   // Newest first, as App keeps them.
   const rtis = [entry("c", "Drain left open", undefined), entry("b", "Streetlights dead", filedDaysAgo(10)), entry("a", "Pothole", filedDaysAgo(40))];
-  render(<MyRtis rtis={rtis} onUpdate={() => {}} onDelete={() => {}} onAnalyse={() => {}} onStart={() => {}} />);
+  render(<MyRtis rtis={rtis} onUpdate={() => {}} onDelete={() => {}} onAnalyse={() => {}} onOpenReply={() => {}} onStart={() => {}} />);
 
   const rows = within(screen.getByRole("list", { name: "Your applications" })).getAllByRole("listitem");
   expect(within(rows[0]).getByText("No. 3")).toBeTruthy();
@@ -35,7 +35,7 @@ test("the register numbers the oldest first and stamps each deadline", () => {
 });
 
 test("with nothing drafted yet it offers to start", () => {
-  render(<MyRtis rtis={[]} onUpdate={() => {}} onDelete={() => {}} onAnalyse={() => {}} onStart={() => {}} />);
+  render(<MyRtis rtis={[]} onUpdate={() => {}} onDelete={() => {}} onAnalyse={() => {}} onOpenReply={() => {}} onStart={() => {}} />);
   expect(screen.getByText(/No applications yet/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Start my RTI" })).toBeTruthy();
 });
