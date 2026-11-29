@@ -2,13 +2,14 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, expect, test, vi } from "vitest";
 import type { DraftResult, FollowUpContext, InformationRequest } from "../../types";
 import RtiDraftingWizard from "./index";
-import { generateDraft, runPreflight } from "./mocks";
+import { checkPublicInfo, generateDraft, runPreflight } from "./mocks";
 import { reviewDraft } from "../pio-review/api";
 
 vi.mock("./mocks", async (original) => ({
   ...(await original<typeof import("./mocks")>()),
   generateDraft: vi.fn(),
   runPreflight: vi.fn(),
+  checkPublicInfo: vi.fn(),
 }));
 
 vi.mock("../pio-review/api", async (original) => ({
@@ -18,7 +19,9 @@ vi.mock("../pio-review/api", async (original) => ({
 
 const draftMock = vi.mocked(generateDraft);
 const preflightMock = vi.mocked(runPreflight);
-const { runPreflight: realPreflight } = await vi.importActual<typeof import("./mocks")>("./mocks");
+const publicInfoMock = vi.mocked(checkPublicInfo);
+const { runPreflight: realPreflight, checkPublicInfo: realCheckPublicInfo } =
+  await vi.importActual<typeof import("./mocks")>("./mocks");
 
 const WORK_ORDER: InformationRequest = {
   id: "FU-RQ-001",
@@ -50,16 +53,20 @@ const DRAFT: DraftResult = {
 beforeEach(() => {
   draftMock.mockReset();
   preflightMock.mockReset();
+  publicInfoMock.mockReset();
   // The built-in rules, as in the demo without a backend.
   preflightMock.mockImplementation(realPreflight);
+  publicInfoMock.mockImplementation(realCheckPublicInfo);
 });
 
 function continueButton() {
   return screen.getByRole("button", { name: /^continue$/i }) as HTMLButtonElement;
 }
 
-// Requests -> officer check.
+// Requests -> public info -> officer check.
 async function toOfficerCheck() {
+  fireEvent.click(continueButton());
+  await screen.findByText(/might already be published/);
   fireEvent.click(continueButton());
   await screen.findByText(/reluctant Public Information Officer/);
 }
@@ -104,21 +111,26 @@ test("a failed draft shows an error and gives the buttons back", async () => {
   expect(screen.queryByText(/couldn't create the draft/i)).toBeNull();
 });
 
-test("requests pass the officer check and your details on the way to the draft, with no public-info step", async () => {
+test("requests pass the public-info check, the officer check and your details on the way to the draft", async () => {
   draftMock.mockResolvedValue(DRAFT);
   render(<RtiDraftingWizard followUp={FOLLOW_UP} />);
-  expect(screen.queryByText("Public info")).toBeNull();
-  expect(screen.getByText("Step 3 of 6 · Requests")).toBeTruthy();
+  expect(screen.getByText("Step 3 of 7 · Requests")).toBeTruthy();
 
-  await toOfficerCheck();
-  expect(screen.getByText("Step 4 of 6 · Officer check")).toBeTruthy();
+  fireEvent.click(continueButton());
+  expect(await screen.findByText("Step 4 of 7 · Public info")).toBeTruthy();
+  expect(publicInfoMock).toHaveBeenCalledWith([WORK_ORDER], undefined);
+  // The follow-up's work order isn't the mock's special-cased RQ-001, so nothing is public.
+  expect(screen.getByText(/Nothing found already public/)).toBeTruthy();
+
+  fireEvent.click(continueButton());
+  expect(await screen.findByText("Step 5 of 7 · Officer check")).toBeTruthy();
   expect(preflightMock).toHaveBeenCalledWith([WORK_ORDER], undefined);
   expect(screen.getByText(/No easy excuses found/)).toBeTruthy();
   expect(screen.getByText("No easy excuse")).toBeTruthy();
   expect(screen.getByText(/Checked with fixed rules from the RTI Act\./)).toBeTruthy();
 
   fireEvent.click(continueButton());
-  expect(await screen.findByText("Step 5 of 6 · Your details")).toBeTruthy();
+  expect(await screen.findByText("Step 6 of 7 · Your details")).toBeTruthy();
   // The details are required: nothing is drafted without them.
   fireEvent.click(continueButton());
   expect(screen.getByText(/Please fill in your name/)).toBeTruthy();
@@ -129,11 +141,57 @@ test("requests pass the officer check and your details on the way to the draft, 
   expect(draftMock).toHaveBeenCalledWith([WORK_ORDER], undefined, "en");
   expect(screen.getByText(/The PIO must reply by/)).toBeTruthy();
 
-  // Back from the draft goes to your details, then to the check, not past them.
+  // Back from the draft goes to your details, then the check, then public info, not past them.
   fireEvent.click(screen.getByRole("button", { name: /back/i }));
-  expect(screen.getByText("Step 5 of 6 · Your details")).toBeTruthy();
+  expect(screen.getByText("Step 6 of 7 · Your details")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /back/i }));
-  expect(screen.getByText("Step 4 of 6 · Officer check")).toBeTruthy();
+  expect(screen.getByText("Step 5 of 7 · Officer check")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /back/i }));
+  expect(screen.getByText("Step 4 of 7 · Public info")).toBeTruthy();
+});
+
+test("a request already found public shows its source, but stays in the application", async () => {
+  draftMock.mockResolvedValue(DRAFT);
+  const PUBLIC_WORK_ORDER: InformationRequest = { ...WORK_ORDER, id: "RQ-001" };
+  render(<RtiDraftingWizard followUp={{ originalAuthority: "PWD", requests: [PUBLIC_WORK_ORDER] }} />);
+
+  fireEvent.click(continueButton());
+  expect(await screen.findByText(/1 of 1 request may already be public/)).toBeTruthy();
+  expect(screen.getByText("Already public")).toBeTruthy();
+  const link = screen.getByRole("link", { name: /Central Public Procurement Portal/ });
+  expect(link.getAttribute("href")).toBe("https://eprocure.gov.in/cppp/");
+
+  // Nothing here removes the request: it still reaches the draft, now carrying the source found.
+  fireEvent.click(continueButton());
+  await screen.findByText(/reluctant Public Information Officer/);
+  fireEvent.click(continueButton());
+  await fillDetails();
+  await screen.findByText(/Under Section 6\(1\)/);
+  expect(draftMock.mock.calls[0][0]).toMatchObject([
+    {
+      id: "RQ-001",
+      publiclyAvailable: true,
+      publicSource: { url: "https://eprocure.gov.in/cppp/" },
+    },
+  ]);
+});
+
+test("a failed public-info check can be retried, and never blocks the officer check", async () => {
+  draftMock.mockResolvedValue(DRAFT);
+  publicInfoMock.mockRejectedValueOnce(new Error("POST /public-info-check failed with status 500"));
+  render(<RtiDraftingWizard followUp={FOLLOW_UP} />);
+
+  fireEvent.click(continueButton());
+  expect(await screen.findByText(/couldn't check what's already public/)).toBeTruthy();
+  expect(continueButton().disabled).toBe(false);
+
+  publicInfoMock.mockResolvedValueOnce([WORK_ORDER]);
+  fireEvent.click(screen.getByRole("button", { name: /try again/i }));
+  await screen.findByText(/Nothing found already public/);
+  expect(screen.queryByText(/couldn't check what's already public/)).toBeNull();
+
+  fireEvent.click(continueButton());
+  await screen.findByText(/reluctant Public Information Officer/);
 });
 
 test("switching to Hindi asks for the draft again in Hindi", async () => {
@@ -203,6 +261,8 @@ test("a failed check can be retried, and never blocks the draft", async () => {
   preflightMock.mockRejectedValueOnce(new Error("POST /preflight failed with status 500"));
   render(<RtiDraftingWizard followUp={FOLLOW_UP} />);
 
+  fireEvent.click(continueButton());
+  await screen.findByText(/might already be published/);
   fireEvent.click(continueButton());
   expect(await screen.findByText(/couldn't run the officer check/)).toBeTruthy();
   expect(continueButton().disabled).toBe(false);

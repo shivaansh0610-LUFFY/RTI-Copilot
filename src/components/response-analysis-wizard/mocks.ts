@@ -60,6 +60,18 @@ export async function analyseResponse(caseId: string, file: File, questions?: st
   return response.json();
 }
 
+// POST /extract-text (multipart, not case-scoped): the text of an uploaded file (a PDF or
+// .txt) -- the citizen's own original RTI application, filed elsewhere -- one paragraph per
+// line, the same shape the "What did you ask?" box already expects pasted text in.
+export async function extractText(file: File): Promise<string> {
+  const form = new FormData();
+  form.append("file", file);
+  const response = await apiFetch(`${API_URL}/extract-text`, { method: "POST", body: form });
+  if (!response.ok) throw await failure(response);
+  const { text } = (await response.json()) as { text: string };
+  return text;
+}
+
 // POST /cases/:id/appeal: a Section 19(1) first appeal for the requests not properly answered.
 // For a reply to an RTI not drafted here: who sent it (the appeal goes to that office's
 // appellate authority, not PWD's), and whether the items are points read from the reply.

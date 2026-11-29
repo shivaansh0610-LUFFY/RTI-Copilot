@@ -2,17 +2,21 @@ export type StepId =
   | "describe"
   | "clarify"
   | "requests"
+  | "public-info"
   | "check"
   | "applicant-details"
   | "draft";
 
-// There is no "already public?" step: its mock marked a request public with a made-up
-// citation, and a false "already public" sends a citizen away with nothing. The officer check
-// runs on every application (it replaced the "quality review" that only vague requests got).
+// The "already public?" step, between Requests and the officer check: only marks a request
+// public when it can point to a real source to check (app.services.public_info on the backend,
+// or the same rule in its offline mock below) -- never a made-up citation, which is why an
+// earlier version of this step was dropped. The officer check still runs on every request either
+// way (it replaced the "quality review" that only vague requests got).
 export const ALL_STEPS: { id: StepId; label: string }[] = [
   { id: "describe", label: "Describe" },
   { id: "clarify", label: "Clarify" },
   { id: "requests", label: "Requests" },
+  { id: "public-info", label: "Public info" },
   { id: "check", label: "Officer check" },
   { id: "applicant-details", label: "Your details" },
   { id: "draft", label: "Draft" },

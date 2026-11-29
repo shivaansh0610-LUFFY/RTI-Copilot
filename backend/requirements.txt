@@ -13,5 +13,13 @@ sentence-transformers>=6.0
 httpx>=0.27
 python-multipart>=0.0.9
 pymupdf>=2.0
-pytesseract>=0.3
 pyjwt[crypto]>=2.10
+# paddleocr pinned below 3: its 3.x line replaced the .ocr() result shape this code reads with a
+# different (predict()-based) API, so an unpinned upgrade would silently break OCR instead of
+# erroring. paddlepaddle (the separate framework it runs on) is pinned at 3.3.1 specifically: 2.6.2
+# segfaults on import (SIGSEGV in inflateReset2) under this project's Docker/WSL2 setup, on both
+# Debian 12 and 13 base images -- 3.3.1 is the oldest version confirmed not to.
+paddleocr>=2.7,<3
+paddlepaddle==3.3.1
+opencv-python-headless>=4.10
+numpy>=1.26

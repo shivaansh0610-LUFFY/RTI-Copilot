@@ -194,6 +194,32 @@ export async function createCustomRequest(
   };
 }
 
+// POST /cases/:id/public-info-check. Mirrors mock.check_public_info in
+// app/services/drafting/mock.py: only ever marks the first generated work-order request (id
+// "RQ-001") public, with a real (if illustrative) government portal link -- never a bare
+// "already public" with nothing to check, which is what the real, corpus-grounded check (used
+// when a backend is configured) also guarantees. Every other request is left exactly as it came in.
+export async function checkPublicInfo(
+  requests: InformationRequest[],
+  caseId: string | undefined,
+): Promise<InformationRequest[]> {
+  if (API_URL && caseId) {
+    return postJson<InformationRequest[]>(`/cases/${caseId}/public-info-check`, { requests });
+  }
+  return requests.map((request) =>
+    request.id === "RQ-001"
+      ? {
+          ...request,
+          publiclyAvailable: true,
+          publicSource: {
+            title: "Central Public Procurement Portal — awarded tenders & work orders",
+            url: "https://eprocure.gov.in/cppp/",
+          },
+        }
+      : request,
+  );
+}
+
 // POST /cases/:id/preflight: the officer check. Without a backend, the same fixed rules run here.
 export async function runPreflight(
   requests: InformationRequest[],

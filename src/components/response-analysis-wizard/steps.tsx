@@ -1,4 +1,15 @@
-import { AlertTriangle, Check, Copy, FilePlus2, FileUp, Loader2, Printer, Scale } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  FileCheck2,
+  FilePlus2,
+  FileUp,
+  ListChecks,
+  Loader2,
+  Printer,
+  Scale,
+} from "lucide-react";
 import { printText } from "../../print";
 import { useState } from "react";
 import type {
@@ -11,6 +22,7 @@ import type {
 } from "../../types";
 import { Sheet } from "../layout/Paper";
 import { FOLLOW_UP_LABELS, LABEL_TEXT, LABEL_TONE, NEXT_STEP_HINT, type LabelTone } from "./constants";
+import type { TrackedRti } from "../tracker/tracking";
 import { PrimaryButton, SecondaryButton } from "./ui";
 
 const BADGE: Record<LabelTone, string> = {
@@ -65,10 +77,27 @@ export function UploadStep({
   ingestResult,
   questions,
   onQuestionsChange,
+  questionsRequired = false,
+  myRtis = [],
+  onPickRti,
+  onExtractOriginal,
+  isExtracting = false,
+  extractError = "",
 }: {
-  // Shown only for a reply to an RTI not drafted here: what the citizen asked, optional.
+  // Shown only for a reply to an RTI not drafted here: what the citizen asked.
   questions?: string;
   onQuestionsChange?: (questions: string) => void;
+  // True once a backend can check it for real but has no requests of its own already stored:
+  // one of the three ways below must supply them before processing is allowed.
+  questionsRequired?: boolean;
+  // Previously drafted RTIs this browser remembers (see ../tracker/tracking), offered as a
+  // one-click way to supply the original requests instead of retyping or re-finding the file.
+  myRtis?: TrackedRti[];
+  onPickRti?: (rti: TrackedRti) => void;
+  // The citizen's own original application (filed elsewhere), read the same way the reply is.
+  onExtractOriginal?: (file: File) => void;
+  isExtracting?: boolean;
+  extractError?: string;
   file: File | null;
   onFileSelect: (file: File | null) => void;
   onProcess: () => void;
@@ -77,6 +106,8 @@ export function UploadStep({
   ingestResult: { pages: number; passages: ResponsePassage[]; ocrUsed: boolean } | null;
 }) {
   const processingFailed = Boolean(processingError);
+  const originalSupplied = Boolean(questions?.trim());
+  const canProcess = Boolean(file) && !isProcessing && !ingestResult && (!questionsRequired || originalSupplied);
   return (
     <div className="flex flex-col gap-4">
       <label
@@ -99,14 +130,41 @@ export function UploadStep({
       </label>
 
       {questions !== undefined && (
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="reply-questions" className="font-serif text-[17px] font-semibold text-ink">
-            What did you ask? <span className="font-sans text-sm font-normal text-muted">(optional)</span>
-          </label>
-          <p className="text-[13.5px] leading-relaxed text-muted">
-            Paste the questions from your RTI application, one per line, and each is checked against the
-            reply. Leave it empty and we read the points the reply itself answers.
-          </p>
+        <div className="flex flex-col gap-2.5 rounded-lg border border-edge bg-card p-4">
+          <div>
+            <p className="font-serif text-[17px] font-semibold text-ink">
+              What did you ask?{" "}
+              {!questionsRequired && (
+                <span className="font-sans text-sm font-normal text-muted">(optional)</span>
+              )}
+            </p>
+            <p className="mt-0.5 text-[13.5px] leading-relaxed text-muted">
+              {questionsRequired
+                ? "We need to know your original requests to check the reply against -- pick one you drafted here, upload the application you filed, or paste the questions below."
+                : "Paste the questions from your RTI application, one per line, and each is checked against the reply. Leave it empty and we read the points the reply itself answers."}
+            </p>
+          </div>
+
+          {myRtis.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="flex items-center gap-1 text-[12.5px] font-semibold text-ink-3">
+                <ListChecks size={14} />
+                From My RTIs:
+              </span>
+              {myRtis.map((rti) => (
+                <button
+                  key={rti.key}
+                  type="button"
+                  disabled={isProcessing}
+                  onClick={() => onPickRti?.(rti)}
+                  className="max-w-[16rem] truncate rounded-full border border-edge-strong bg-white px-3 py-1 text-[13px] font-medium text-ink-2 hover:border-ink-3 disabled:opacity-60"
+                >
+                  {rti.title}
+                </button>
+              ))}
+            </div>
+          )}
+
           <textarea
             id="reply-questions"
             value={questions}
@@ -115,8 +173,33 @@ export function UploadStep({
             maxLength={5000}
             disabled={Boolean(ingestResult) || isProcessing}
             placeholder={"e.g. 1. Copy of the work order for the repair of Ring Road\n2. Copies of the Measurement Book entries"}
-            className="rounded-lg border border-edge-strong bg-white px-4 py-3 font-serif text-[15px] leading-relaxed text-ink"
+            className="paper-field p-3 font-serif text-[15px] leading-relaxed"
           />
+
+          {onExtractOriginal && (
+            <div className="flex flex-wrap items-center gap-2">
+              <label
+                htmlFor="original-application-file"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-edge-strong bg-white px-3 py-1.5 text-[13px] font-medium text-ink-2 hover:border-ink-3"
+              >
+                {isExtracting ? <Loader2 size={14} className="animate-spin" /> : <FileCheck2 size={14} />}
+                Or upload the application you filed
+                <input
+                  id="original-application-file"
+                  type="file"
+                  accept=".pdf,.txt"
+                  disabled={isProcessing || isExtracting}
+                  className="hidden"
+                  onChange={(e) => {
+                    const picked = e.target.files?.[0];
+                    if (picked) onExtractOriginal(picked);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              {extractError && <p className="text-[13px] font-medium text-stamp">{extractError}</p>}
+            </div>
+          )}
         </div>
       )}
 
@@ -156,7 +239,7 @@ export function UploadStep({
             Retry
           </SecondaryButton>
         ) : (
-          <PrimaryButton onClick={onProcess} disabled={!file || isProcessing || Boolean(ingestResult)}>
+          <PrimaryButton onClick={onProcess} disabled={!canProcess}>
             {isProcessing && <Loader2 size={16} className="animate-spin" />}
             Process response
           </PrimaryButton>
@@ -181,41 +264,15 @@ function Quote({ passage }: { passage: ResponsePassage }) {
 export function AlignStep({
   requests,
   alignment,
-  passages,
   pointsFromReply = false,
 }: {
   requests: InformationRequest[];
   alignment: Record<string, ResponsePassage[]>;
-  passages: ResponsePassage[];
   // The "requests" are points read from the reply, not questions the citizen sent.
   pointsFromReply?: boolean;
 }) {
-  const [showExtractedText, setShowExtractedText] = useState(false);
   return (
     <div className="flex flex-col gap-5">
-      {passages.length > 0 && (
-        <div className="max-w-3xl">
-          <button
-            type="button"
-            onClick={() => setShowExtractedText((shown) => !shown)}
-            className="py-1 text-[15px] font-semibold text-ink-blue underline underline-offset-4"
-          >
-            {showExtractedText ? "Hide" : "View"} the text read from your file ({passages.length} passages)
-          </button>
-          <p className="mt-1 text-[13px] text-muted">
-            Check this against the original if a match below looks wrong -- a scan OCR misread would
-            show up here first.
-          </p>
-          {showExtractedText && (
-            <div className="mt-3 flex max-h-96 flex-col gap-3 overflow-y-auto rounded-lg border border-edge bg-white p-4">
-              {passages.map((passage) => (
-                <Quote key={passage.id} passage={passage} />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
       <ol aria-label="Your requests and the lines of the reply matched to them" className="paper-sheet">
         <li aria-hidden="true" className="hidden border-b-2 border-ink lg:grid lg:grid-cols-2">
           <span className="paper-label px-7 py-3 text-brown">{pointsFromReply ? "Point in the reply" : "Your request"}</span>
@@ -256,13 +313,11 @@ export function AlignStep({
 export function ClassifyStep({
   requests,
   results,
-  passages,
   summary,
   partial = false,
 }: {
   requests: InformationRequest[];
   results: Record<string, ClassificationResult>;
-  passages: ResponsePassage[];
   summary?: string;
   partial?: boolean;
 }) {
@@ -271,14 +326,6 @@ export function ClassifyStep({
     .filter((finding): finding is { request: InformationRequest; n: number; result: ClassificationResult } =>
       Boolean(finding.result),
     );
-  // Which findings cite each passage of the reply, in request order.
-  const citedBy = new Map<string, { n: number; tone: LabelTone }[]>();
-  for (const { n, result } of findings) {
-    for (const passage of result.evidence) {
-      citedBy.set(passage.id, [...(citedBy.get(passage.id) ?? []), { n, tone: LABEL_TONE[result.label] }]);
-    }
-  }
-  const onSheet = new Set(passages.map((passage) => passage.id));
 
   return (
     <div className="flex flex-col gap-5">
@@ -292,7 +339,7 @@ export function ClassifyStep({
             What the reply says
           </h2>
           <p className="mt-3 max-w-[58em] font-serif text-[16.5px] leading-[1.7] text-ink sm:text-[18px]">{summary}</p>
-          <p className="mt-3 text-[13px] text-muted">Written by AI from the reply. Check it against the reply below.</p>
+          <p className="mt-3 text-[13px] text-muted">Written by AI from the reply. Check each finding's quote below against your own copy.</p>
         </section>
       )}
       {partial && (
@@ -306,69 +353,38 @@ export function ClassifyStep({
         <span><span className="hl hl-bad">Refused or dodged</span></span>
         <span><span className="hl hl-info">Another next step</span></span>
       </p>
-      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_420px] lg:gap-x-11">
-        <Sheet label="The PIO's reply" className="px-5 pb-10 pt-14 sm:px-12 sm:pb-12 lg:sticky lg:top-24">
-          {passages.length === 0 ? (
-            <p className="text-sm text-muted">No text was read from the reply.</p>
-          ) : (
-            <div className="flex flex-col gap-4 font-serif text-[15px] leading-[1.9] text-ink-3">
-              {passages.map((passage) => {
-                const cites = citedBy.get(passage.id);
-                if (!cites) return <p key={passage.id}>{passage.text}</p>;
-                return (
-                  <p key={passage.id} className="text-ink">
-                    {cites.map((cite) => (
-                      <span key={cite.n} className="mr-1.5">
-                        <Tag n={cite.n} tone={cite.tone} />
-                      </span>
-                    ))}
-                    <mark className={"hl text-ink hl-" + cites[0].tone}>{passage.text}</mark>
-                  </p>
-                );
-              })}
-            </div>
-          )}
-        </Sheet>
-
-        <section aria-labelledby="findings-heading" className="overflow-hidden rounded-lg border border-edge bg-card">
-          <h3
-            id="findings-heading"
-            className="border-b border-edge px-5 py-4 font-title text-2xl font-bold uppercase leading-none text-ink"
-          >
-            Findings
-          </h3>
-          <ul>
-            {findings.map(({ request, n, result }) => (
-              <li key={request.id} className="border-b border-rule px-5 py-4 last:border-b-0">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <p className="flex min-w-0 flex-1 items-start gap-2 text-[14.5px] font-semibold leading-snug text-ink">
-                    <Tag n={n} tone={LABEL_TONE[result.label]} />
-                    <span>{request.title}</span>
-                  </p>
-                  <LabelBadge label={result.label} />
+      <section aria-labelledby="findings-heading" className="max-w-3xl overflow-hidden rounded-lg border border-edge bg-card">
+        <h3
+          id="findings-heading"
+          className="border-b border-edge px-5 py-4 font-title text-2xl font-bold uppercase leading-none text-ink"
+        >
+          Findings
+        </h3>
+        <ul>
+          {findings.map(({ request, n, result }) => (
+            <li key={request.id} className="border-b border-rule px-5 py-4 last:border-b-0">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <p className="flex min-w-0 flex-1 items-start gap-2 text-[14.5px] font-semibold leading-snug text-ink">
+                  <Tag n={n} tone={LABEL_TONE[result.label]} />
+                  <span>{request.title}</span>
+                </p>
+                <LabelBadge label={result.label} />
+              </div>
+              <p className="mt-2 text-[14px] leading-relaxed text-ink-2">{result.explanation}</p>
+              {result.label === "INSUFFICIENT_EVIDENCE" && result.abstentionReason && (
+                <p className="mt-1 text-[13px] text-muted">Reason: {result.abstentionReason}</p>
+              )}
+              {result.evidence.length > 0 && (
+                <div className="mt-2 flex flex-col gap-2">
+                  {result.evidence.map((passage) => (
+                    <Quote key={passage.id} passage={passage} />
+                  ))}
                 </div>
-                <p className="mt-2 text-[14px] leading-relaxed text-ink-2">{result.explanation}</p>
-                {result.label === "INSUFFICIENT_EVIDENCE" && result.abstentionReason && (
-                  <p className="mt-1 text-[13px] text-muted">Reason: {result.abstentionReason}</p>
-                )}
-                {result.evidence.length > 0 && (
-                  <div className="mt-2 flex flex-col gap-2">
-                    {result.evidence.map((passage) =>
-                      onSheet.has(passage.id) ? (
-                        <p key={passage.id} className="text-[12.5px] text-muted">
-                          Marked on the reply: <PassageRef passage={passage} />
-                        </p>
-                      ) : (
-                        <Quote key={passage.id} passage={passage} />
-                      ),
-                    )}
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
     </div>
   );
 }

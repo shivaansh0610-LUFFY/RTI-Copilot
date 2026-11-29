@@ -14,6 +14,7 @@ import { ALL_STEPS, type StepId } from "./constants";
 import { inspectionRequest, suggestsInspection, type InspectionKind } from "./inspection";
 import { locationLine, withLocationLine, type IssueLocation } from "./location";
 import {
+  checkPublicInfo,
   createCase,
   createCustomRequest,
   decomposeGrievance,
@@ -29,6 +30,7 @@ import {
   DescribeStep,
   DraftStep,
   OfficerCheckStep,
+  PublicInfoStep,
   RequestsStep,
 } from "./steps";
 import {
@@ -80,6 +82,7 @@ export default function RtiDraftingWizard({
 
   const [requests, setRequests] = useState<InformationRequest[]>(followUp?.requests ?? []);
   const [requestsError, setRequestsError] = useState("");
+  const [publicInfoError, setPublicInfoError] = useState("");
   // The officer check of `requests`, and whether their wording changed since.
   const [preflight, setPreflight] = useState<PreflightResult | undefined>();
   const [preflightStale, setPreflightStale] = useState(false);
@@ -205,6 +208,23 @@ export default function RtiDraftingWizard({
     });
   }
 
+  function checkPublicInfoForRequests(
+    toCheck: InformationRequest[],
+    checkCaseId: Promise<string | undefined>,
+  ) {
+    setPublicInfoError("");
+    setIsLoading(true);
+    return checkCaseId
+      .then((id) => checkPublicInfo(toCheck, id))
+      .then((checked) => {
+        setRequests(checked);
+      })
+      .catch(() => {
+        setPublicInfoError("We couldn't check what's already public. Try again, or continue anyway.");
+      })
+      .finally(() => setIsLoading(false));
+  }
+
   function checkRequests(toCheck: InformationRequest[], checkCaseId: Promise<string | undefined>) {
     setPreflightError("");
     setIsLoading(true);
@@ -259,7 +279,11 @@ export default function RtiDraftingWizard({
       return;
     }
     setRequestsError("");
-    // The check step opens either way: with the findings, or with a "try again".
+    // The public-info step opens either way: with the findings, or with a "try again".
+    checkPublicInfoForRequests(requests, ensureCase()).then(() => setStep("public-info"));
+  }
+
+  function handlePublicInfoContinue() {
     checkRequests(requests, ensureCase()).then(() => setStep("check"));
   }
 
@@ -296,7 +320,8 @@ export default function RtiDraftingWizard({
     setDraftError("");
     if (step === "clarify") setStep("describe");
     else if (step === "requests") setStep("clarify");
-    else if (step === "check") setStep("requests");
+    else if (step === "public-info") setStep("requests");
+    else if (step === "check") setStep("public-info");
     else if (step === "applicant-details") setStep("check");
     else if (step === "draft") setStep("applicant-details");
   }
@@ -323,7 +348,7 @@ export default function RtiDraftingWizard({
         </div>
       )}
 
-      <StepCard wide={step === "describe" || step === "check" || step === "draft"}>
+      <StepCard wide={step === "describe" || step === "public-info" || step === "check" || step === "draft"}>
         <StepCardBody>
           {step === "describe" && (
             <DescribeStep
@@ -357,6 +382,15 @@ export default function RtiDraftingWizard({
               onAddInspection={handleAddInspection}
               onRemove={handleRemoveRequest}
               error={requestsError}
+            />
+          )}
+
+          {step === "public-info" && (
+            <PublicInfoStep
+              requests={requests}
+              isChecking={isLoading}
+              error={publicInfoError}
+              onRecheck={() => checkPublicInfoForRequests(requests, ensureCase())}
             />
           )}
 
@@ -415,6 +449,12 @@ export default function RtiDraftingWizard({
           )}
           {step === "requests" && (
             <PrimaryButton onClick={handleRequestsContinue} disabled={isLoading}>
+              {isLoading && <Loader2 size={14} className="animate-spin" />}
+              Continue
+            </PrimaryButton>
+          )}
+          {step === "public-info" && (
+            <PrimaryButton onClick={handlePublicInfoContinue} disabled={isLoading}>
               {isLoading && <Loader2 size={14} className="animate-spin" />}
               Continue
             </PrimaryButton>

@@ -15,6 +15,10 @@ from ingest.extract import (
     split_paragraphs,
 )
 
+# Captured before conftest's no_real_ocr autouse fixture stubs extract._recognize_text for every
+# test, so the one test that exercises its real body still can.
+REAL_RECOGNIZE_TEXT = extract._recognize_text
+
 
 # --- split_paragraphs -------------------------------------------------------------------------
 
@@ -206,7 +210,7 @@ def test_a_page_with_real_text_is_never_sent_to_ocr(monkeypatch, tmp_path):
 
 def test_ocr_failure_leaves_the_page_as_pypdf_found_it(monkeypatch, tmp_path):
     def _broken(image_bytes):
-        raise RuntimeError("tesseract binary not found")
+        raise RuntimeError("OCR model failed to load")
 
     monkeypatch.setattr(extract, "_recognize_text", _broken)
     path = tmp_path / "scan.pdf"
@@ -261,7 +265,7 @@ def test_the_pdf_cache_is_emptied_even_when_ocr_fails(monkeypatch, tmp_path):
     monkeypatch.setattr(pymupdf.TOOLS, "store_shrink", lambda percent: shrinks.append(percent))
 
     def _broken(image_bytes):
-        raise RuntimeError("tesseract binary not found")
+        raise RuntimeError("OCR model failed to load")
 
     monkeypatch.setattr(extract, "_recognize_text", _broken)
     path = tmp_path / "scan.pdf"
@@ -297,6 +301,160 @@ def test_a_short_unusual_page_is_not_mistaken_for_garbled(monkeypatch, tmp_path)
     path.write_bytes(make_pdf([["CPWD Works Manual 2014 Chapter Nine Annexure Twelve"]]))
 
     assert "should never appear" not in pdf_pages(path)[0]
+
+
+# --- OCR image preprocessing ------------------------------------------------------------------
+
+
+def test_preprocessing_straightens_a_skewed_noisy_image():
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    # A small, skewed, noisy page: well below 1500px wide, rotated 8 degrees, with random
+    # per-pixel noise -- a stand-in for a phone photo instead of a flatbed scan.
+    canvas = Image.new("L", (600, 300), color=255)
+    draw = ImageDraw.Draw(canvas)
+    draw.text((40, 120), "GOVERNMENT OF DELHI PUBLIC WORKS DEPARTMENT", fill=0)
+    skewed = canvas.rotate(8, fillcolor=255, expand=True)
+    noisy = np.array(skewed).astype("int16")
+    noisy += np.random.default_rng(0).integers(-20, 20, size=noisy.shape)
+    image = Image.fromarray(noisy.clip(0, 255).astype("uint8"))
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+
+    processed = extract._preprocess_for_ocr(buffer.getvalue())
+
+    assert processed is not None
+    assert processed.width >= 1500  # upscaled from the original 600-ish px
+    # Binarized: (almost) only pure black and pure white pixels remain.
+    values = set(np.array(processed).flatten().tolist())
+    assert values <= {0, 255}
+
+
+def test_preprocessing_returns_none_for_bytes_that_are_not_an_image():
+    assert extract._preprocess_for_ocr(b"not an image") is None
+
+
+def test_recognize_text_falls_back_to_the_untouched_image_when_preprocessing_fails(monkeypatch):
+    # conftest's no_real_ocr fixture stubs extract._recognize_text itself for every test (so no
+    # test accidentally downloads/loads a real PaddleOCR model); this is the one test of that
+    # function's own body, so it calls the real implementation captured before any test patched it.
+    seen_arrays = []
+
+    def _fake_lines(array, lang):
+        seen_arrays.append(array)
+        return [{"box": (1, 1, 9, 9), "text": f"{lang} text", "score": 0.9}]
+
+    from PIL import Image
+
+    monkeypatch.setattr(extract, "_preprocess_for_ocr", lambda image_bytes: None)
+    monkeypatch.setattr(extract, "_paddle_lines", _fake_lines)
+
+    page = Image.new("L", (10, 10), color=255)
+    buffer = io.BytesIO()
+    page.save(buffer, format="PNG")
+
+    assert REAL_RECOGNIZE_TEXT(buffer.getvalue()) == "en text"
+    assert len(seen_arrays) == 2  # once for the English pass, once for the Devanagari pass
+
+
+# --- Merging the English and Devanagari OCR passes ---------------------------------------------
+
+
+def test_overlapping_lines_keep_whichever_language_model_was_more_confident():
+    en_lines = [{"box": (10, 10, 100, 30), "text": "garbled english guess", "score": 0.4}]
+    hi_lines = [{"box": (12, 11, 98, 29), "text": "सही पाठ", "score": 0.9}]
+
+    merged = extract._merge_paddle_lines(en_lines, hi_lines)
+
+    assert merged == [hi_lines[0]]
+
+
+def test_overlapping_lines_keep_the_english_guess_when_it_is_more_confident():
+    en_lines = [{"box": (10, 10, 100, 30), "text": "Ministry of Housing", "score": 0.95}]
+    hi_lines = [{"box": (12, 11, 98, 29), "text": "noise", "score": 0.2}]
+
+    merged = extract._merge_paddle_lines(en_lines, hi_lines)
+
+    assert merged == [en_lines[0]]
+
+
+def test_lines_in_different_places_are_both_kept():
+    en_lines = [{"box": (10, 10, 100, 30), "text": "English heading", "score": 0.9}]
+    hi_lines = [{"box": (10, 200, 100, 220), "text": "हिन्दी पैराग्राफ", "score": 0.9}]
+
+    merged = extract._merge_paddle_lines(en_lines, hi_lines)
+
+    assert merged == en_lines + hi_lines
+
+
+def test_reading_order_runs_top_to_bottom_then_left_to_right():
+    lines = [
+        {"box": (200, 10, 300, 30), "text": "top-right"},
+        {"box": (10, 10, 100, 30), "text": "top-left"},
+        {"box": (10, 400, 100, 420), "text": "bottom"},
+    ]
+
+    assert extract._reading_order_text(lines) == "top-left top-right\nbottom"
+
+
+# --- Vision-model OCR fallback ------------------------------------------------------------------
+
+
+def test_a_page_still_garbled_after_paddleocr_is_sent_to_a_vision_model(monkeypatch, tmp_path):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "use_vision_ocr", True)
+    monkeypatch.setattr(extract, "_recognize_text", lambda image_bytes: GARBLED_PAGE)
+    monkeypatch.setattr(extract, "_read_with_vision_model", lambda image_bytes: "Read by the vision model")
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(make_pdf([[]]))  # forces the OCR path regardless of pypdf's own result
+
+    assert pdf_pages(path) == ["Read by the vision model"]
+
+
+def test_the_vision_fallback_is_never_reached_when_paddleocr_already_read_the_page(monkeypatch, tmp_path):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "use_vision_ocr", True)
+    monkeypatch.setattr(extract, "_recognize_text", lambda image_bytes: "Clean PaddleOCR text, read just fine.")
+    monkeypatch.setattr(
+        extract,
+        "_read_with_vision_model",
+        lambda image_bytes: (_ for _ in ()).throw(AssertionError("should never be called")),
+    )
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(make_pdf([[]]))
+
+    assert pdf_pages(path) == ["Clean PaddleOCR text, read just fine."]
+
+
+def test_the_vision_fallback_is_off_unless_use_vision_ocr_is_set(monkeypatch, tmp_path):
+    monkeypatch.setattr(extract, "_recognize_text", lambda image_bytes: GARBLED_PAGE)
+    monkeypatch.setattr(
+        extract,
+        "_read_with_vision_model",
+        lambda image_bytes: (_ for _ in ()).throw(AssertionError("should never be called")),
+    )
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(make_pdf([[]]))
+
+    assert pdf_pages(path) == [GARBLED_PAGE]
+
+
+def test_a_vision_model_call_that_fails_leaves_paddleocrs_own_text(monkeypatch, tmp_path):
+    from app.config import get_settings
+    from app.services import llm
+
+    monkeypatch.setattr(get_settings(), "use_vision_ocr", True)
+    monkeypatch.setattr(extract, "_recognize_text", lambda image_bytes: GARBLED_PAGE)
+    monkeypatch.setattr(
+        llm, "read_image_text", lambda image_bytes: (_ for _ in ()).throw(RuntimeError("no API key"))
+    )
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(make_pdf([[]]))
+
+    assert pdf_pages(path) == [GARBLED_PAGE]
 
 
 # --- HTML -------------------------------------------------------------------------------------

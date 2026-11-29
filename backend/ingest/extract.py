@@ -13,15 +13,16 @@ is a blunt thing to cite. So paragraphs are rebuilt in three steps:
 Paragraphs with no letters in them (a lone page number) are dropped.
 
 A page with (almost) no text to split -- a scanned manual, a photocopied PIO reply -- is read
-with Tesseract instead, and so is a page whose text came back garbled rather than missing (a bad
-font encoding in the scanning app's own text layer); see pdf_pages().
+with PaddleOCR instead (after deskewing, denoising and binarizing the render), and so is a page
+whose text came back garbled rather than missing (a bad font encoding in the scanning app's own
+text layer). If PaddleOCR's own result still looks empty or garbled and USE_VISION_OCR is set,
+that one page is re-read by a vision-capable model instead. See pdf_pages().
 """
 
 import io
 import logging
 import os
 import re
-import shutil
 from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO
@@ -49,7 +50,12 @@ OCR_DPI = 300
 # almost none of them is a decoding failure, not unusual writing, and is sent to OCR too.
 GARBLED_WORD_RE = re.compile(r"[A-Za-zऀ-ॿ]+")
 GARBLED_MIN_WORDS = 20  # too little text to judge the ratio confidently below this
-GARBLED_MAX_COMMON_RATIO = 0.03
+# Real prose runs about 0.40 (measured on a clean RTI reply paragraph); a page whose font
+# encoding is decoded wrong usually still keeps many of its short, common words intact (a real
+# scanned reply measured at 0.21) -- only the rarer, longer words get mangled -- so the ratio
+# that flags a page as garbled needs to sit well above "obviously fine" without reaching all the
+# way down to "nearly no real words survived" (which is closer to 0.03).
+GARBLED_MAX_COMMON_RATIO = 0.25
 _COMMON_WORDS = frozenset(
     # English function words, frequent enough to appear in almost any real paragraph.
     "the of and to a in is for on that by with as this it be are was an at from or not will "
@@ -69,20 +75,17 @@ def _looks_garbled(text: str) -> bool:
     common = sum(1 for word in words if word in _COMMON_WORDS)
     return common / len(words) < GARBLED_MAX_COMMON_RATIO
 
-# The tesseract binary itself (installed separately; not a pip package). An env var wins if
-# set; otherwise PATH (how `apt-get install tesseract-ocr` leaves it in Docker/Linux), falling
-# back to the Windows installer's default location for a dev machine that hasn't added it to
-# PATH.
-TESSERACT_CMD = (
-    os.environ.get("TESSERACT_CMD")
-    or shutil.which("tesseract")
-    or r"C:\Program Files\Tesseract-OCR\tesseract.exe"
-)
-# Hindi language data ships inside the repo rather than relying on the system Tesseract install
-# having it -- the Windows installer only bundles English by default, and a teammate's machine
-# (or a server) should not need a separate, manual "go download hin.traineddata" step.
-TESSDATA_DIR = str(Path(__file__).resolve().parent.parent / "tessdata")
-OCR_LANGS = "eng+hin"
+# PaddleOCR has no single model that reads Hindi and English well in the same pass (its
+# multilingual Latin model misreads Devanagari, and vice versa), so a scanned page is run through
+# both the English and the Devanagari recognizer and the two results are merged by position --
+# see _recognize_text. Unlike Tesseract, PaddleOCR is a pure pip install: no system binary, no
+# bundled tessdata/ directory. Its model weights download once (a few hundred MB) on first use and
+# are cached under the process's home directory afterwards.
+PADDLE_LANGS = ("en", "devanagari")
+# Page rows are grouped for reading order by rounding each box's vertical centre to this many
+# pixels, at the OCR_DPI render size -- fine enough to tell two real lines of text apart, coarse
+# enough that one line's slightly uneven box heights still land in the same row.
+OCR_ROW_HEIGHT = 20
 
 TARGET_CHARS = 700
 MAX_CHARS = 1200  # about 300-400 tokens, comfortably inside the 512 the embedding model reads
@@ -148,43 +151,170 @@ def pdf_pages(source: Path | BinaryIO, ocr_used: list[bool] | None = None) -> li
 
 
 @lru_cache
-def _configure_tesseract() -> None:
-    import pytesseract  # thin wrapper around the tesseract.exe binary; deferred until OCR is needed
+def _paddle_engine(lang: str):
+    from paddleocr import PaddleOCR  # heavy import (loads model weights); deferred until needed
 
-    pytesseract.pytesseract.tesseract_cmd = TESSERACT_CMD
+    # Angle classification and deskewing are not asked of PaddleOCR itself: _preprocess_for_ocr
+    # already straightens the page first, so this just runs detection + recognition.
+    return PaddleOCR(lang=lang)
+
+
+def _preprocess_for_ocr(image_bytes: bytes):
+    """Deskew, denoise and binarize a scanned page before OCR reads it, as a PIL Image.
+
+    A classical OCR engine has far less language understanding than a person (or a vision model)
+    to recover from a misread character, so the image quality it's given matters more. A page
+    photographed with a phone (Adobe Scan and the like, rather than a flatbed scanner) is rarely
+    held perfectly straight, often under uneven lighting, and sometimes rendered too small to
+    read -- all three measurably hurt accuracy, and none of them are things the OCR engine itself
+    corrects for. Returns None if the bytes can't be decoded as an image, so the caller can fall
+    back to handing OCR the untouched render instead.
+    """
+    import cv2
+    import numpy as np
+    from PIL import Image
+
+    array = np.frombuffer(image_bytes, dtype=np.uint8)
+    image = cv2.imdecode(array, cv2.IMREAD_GRAYSCALE)
+    if image is None:
+        return None
+
+    # A low-DPI render's text can be too small for Tesseract to resolve reliably; a page that's
+    # already a reasonable size is left alone rather than upscaled for nothing.
+    height, width = image.shape
+    if width < 1500:
+        scale = 1500 / width
+        image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+
+    # A phone sensor's noise would otherwise survive thresholding below as speckles the
+    # threshold turns into false "ink".
+    image = cv2.fastNlMeansDenoising(image, h=10)
+
+    # Otsu thresholding binarizes using the image's own contrast rather than one fixed cutoff,
+    # which copes with a photo's uneven lighting far better than a hard threshold would.
+    _, binary = cv2.threshold(image, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+
+    # Deskew: minAreaRect on the ink pixels finds the page's tilt. A near-zero angle is left
+    # alone rather than risked on a page that was already straight -- minAreaRect's angle is
+    # noisy right around 0.
+    coords = cv2.findNonZero(255 - binary)
+    if coords is not None:
+        angle = cv2.minAreaRect(coords)[-1]
+        angle = -(90 + angle) if angle < -45 else -angle
+        if abs(angle) > 0.5:
+            center = (binary.shape[1] // 2, binary.shape[0] // 2)
+            matrix = cv2.getRotationMatrix2D(center, angle, 1.0)
+            # Nearest-neighbour, not cubic: the image is already binary, and a smoothing
+            # interpolation would reintroduce grey halos around the text it took thresholding
+            # to remove.
+            binary = cv2.warpAffine(
+                binary,
+                matrix,
+                (binary.shape[1], binary.shape[0]),
+                flags=cv2.INTER_NEAREST,
+                borderMode=cv2.BORDER_REPLICATE,
+            )
+
+    return Image.fromarray(binary)
+
+
+def _paddle_lines(image_array, lang: str) -> list[dict]:
+    """One dict per text line PaddleOCR found with this language's model: box (x1, y1, x2, y2)
+    and the recognized text and confidence score."""
+    result = _paddle_engine(lang).ocr(image_array)
+    lines = []
+    for box, (text, score) in (result[0] or []) if result else []:
+        xs, ys = [point[0] for point in box], [point[1] for point in box]
+        lines.append({"box": (min(xs), min(ys), max(xs), max(ys)), "text": text, "score": score})
+    return lines
+
+
+def _box_overlap(a: tuple, b: tuple) -> float:
+    """How much of the smaller of two boxes the other one covers, 0 (none) to 1 (fully inside)."""
+    ax1, ay1, ax2, ay2 = a
+    bx1, by1, bx2, by2 = b
+    ix1, iy1, ix2, iy2 = max(ax1, bx1), max(ay1, by1), min(ax2, bx2), min(ay2, by2)
+    if ix2 <= ix1 or iy2 <= iy1:
+        return 0.0
+    intersection = (ix2 - ix1) * (iy2 - iy1)
+    smaller = min((ax2 - ax1) * (ay2 - ay1), (bx2 - bx1) * (by2 - by1))
+    return intersection / smaller if smaller else 0.0
+
+
+def _merge_paddle_lines(en_lines: list[dict], hi_lines: list[dict]) -> list[dict]:
+    """en_lines and hi_lines, with same-spot duplicates resolved to whichever model was more
+    confident -- each is a full pass over the same page, one reading it as English/Latin text and
+    the other as Devanagari, so a line correctly read by one looks like noise to the other."""
+    merged = list(en_lines)
+    for hindi_line in hi_lines:
+        rival = next((line for line in merged if _box_overlap(line["box"], hindi_line["box"]) > 0.5), None)
+        if rival is None:
+            merged.append(hindi_line)
+        elif hindi_line["score"] > rival["score"]:
+            merged[merged.index(rival)] = hindi_line
+    return merged
+
+
+def _reading_order_text(lines: list[dict]) -> str:
+    """lines reassembled into a page of text: top-to-bottom rows, left-to-right within a row."""
+    rows: dict[int, list[tuple[float, str]]] = {}
+    for line in lines:
+        x1, y1, _, y2 = line["box"]
+        row = round((y1 + y2) / 2 / OCR_ROW_HEIGHT)
+        rows.setdefault(row, []).append((x1, line["text"]))
+    return "\n".join(
+        " ".join(text for _, text in sorted(row_lines)) for _, row_lines in sorted(rows.items())
+    )
 
 
 def _recognize_text(image_bytes: bytes) -> str:
-    """The text Tesseract reads off one page image, in English and Hindi together.
+    """The text PaddleOCR reads off one page image, in English and Hindi together.
 
     Hindi alongside English: this app drafts in Hindi too, and a government reply or notice
-    (like a PWD Delhi / Bihar order) is as likely to be in Devanagari as in English. Reading a
-    Hindi scan with an English-only model does not fail -- it just reads confident nonsense."""
-    import pytesseract
+    (like a PWD Delhi / Bihar order) is as likely to be in Devanagari as in English. PaddleOCR has
+    no single model that reads both scripts well in one pass, so the page is read once per
+    language and the results merged by position; see _merge_paddle_lines."""
+    import numpy as np
     from PIL import Image
 
-    _configure_tesseract()
-    # Passed as an env var, not a quoted --tessdata-dir config string: pytesseract splits its
-    # config string on whitespace before handing it to the tesseract binary, which mangles a
-    # Windows path's backslashes and quoting.
-    os.environ["TESSDATA_PREFIX"] = TESSDATA_DIR
-    image = Image.open(io.BytesIO(image_bytes))
-    return pytesseract.image_to_string(image, lang=OCR_LANGS).strip()
+    image = _preprocess_for_ocr(image_bytes) or Image.open(io.BytesIO(image_bytes))
+    array = np.array(image.convert("RGB"))
+    lines = _merge_paddle_lines(_paddle_lines(array, "en"), _paddle_lines(array, "devanagari"))
+    return _reading_order_text(lines)
+
+
+def _read_with_vision_model(image_bytes: bytes) -> str:
+    """The text a vision-capable LLM reads off one page image, or "" if that call fails.
+
+    Only reached when use_vision_ocr is on and PaddleOCR's own result still looks empty or
+    garbled -- see _ocr_page. A vision model handles a noisy photo (skew, shadows, blur) far
+    better than PaddleOCR, but it's a paid call, so it's never the first thing tried."""
+    from app.services import llm
+
+    try:
+        return llm.read_image_text(image_bytes)
+    except Exception:
+        logging.getLogger(__name__).warning("Vision-model OCR failed", exc_info=True)
+        return ""
 
 
 def _ocr_page(pdf_bytes: bytes, page_index: int) -> str:
     """The text OCR reads off one rendered page, or "" if OCR itself fails.
 
-    OCR failing (a corrupt page, a missing tesseract install) should not take down extraction
-    for a PDF that is otherwise fine -- the page just comes back with whatever little text pypdf
-    found, same as before OCR existed."""
+    OCR failing (a corrupt page, PaddleOCR's models not having downloaded) should not take down
+    extraction for a PDF that is otherwise fine -- the page just comes back with whatever little
+    text pypdf found, same as before OCR existed."""
     import pymupdf  # renders the page without needing a system PDF tool like poppler
+    from app.config import get_settings
 
     try:
         with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
             pixmap = doc[page_index].get_pixmap(dpi=int(os.environ.get("OCR_DPI") or OCR_DPI))
             image_bytes = pixmap.tobytes("png")
-        return _recognize_text(image_bytes)
+        text = _recognize_text(image_bytes)
+        if get_settings().use_vision_ocr and (len(text.strip()) < OCR_THRESHOLD_CHARS or _looks_garbled(text)):
+            text = _read_with_vision_model(image_bytes) or text
+        return text
     except Exception:
         logging.getLogger(__name__).warning("OCR failed on page %d", page_index + 1, exc_info=True)
         return ""

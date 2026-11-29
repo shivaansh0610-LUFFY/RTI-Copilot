@@ -2,9 +2,11 @@ import {
   AlertTriangle,
   Check,
   Copy,
+  ExternalLink,
   Eye,
   FlaskConical,
   Gavel,
+  Globe,
   Loader2,
   MapPin,
   Plus,
@@ -408,6 +410,90 @@ function InspectionOffer({
         </ul>
       </details>
     </section>
+  );
+}
+
+// The "already public?" step: every request, flagged when it can be traced to a real source to
+// check for yourself -- never a bare "already public" with nothing to point to (see
+// app.services.public_info). Nothing here removes a request; the citizen decides.
+export function PublicInfoStep({
+  requests,
+  isChecking,
+  error,
+  onRecheck,
+}: {
+  requests: InformationRequest[];
+  isChecking: boolean;
+  error: string;
+  onRecheck: () => void;
+}) {
+  const publicCount = requests.filter((r) => r.publiclyAvailable).length;
+
+  return (
+    <div className="flex flex-col gap-5">
+      <p className="flex max-w-3xl items-start gap-2.5 text-[15px] leading-relaxed text-ink-3">
+        <Globe size={18} className="mt-0.5 shrink-0 text-ink-blue" />
+        Some of what you&apos;re asking for might already be published, with no 30-day wait. We
+        only flag a request this way when we can point you to the exact page to check for
+        yourself -- everything else stays in your RTI as it is.
+      </p>
+
+      {error && (
+        <div className={NOTICE + " flex-wrap justify-between"}>
+          <p>{error}</p>
+          <SecondaryButton onClick={onRecheck} disabled={isChecking} className="bg-white">
+            {isChecking ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
+            Try again
+          </SecondaryButton>
+        </div>
+      )}
+
+      {!error && (
+        <p role="status" className="font-serif text-[20px] font-semibold leading-snug text-ink sm:text-[22px]">
+          {publicCount === 0
+            ? "Nothing found already public. Keep all your requests as they are."
+            : `${publicCount} of ${requests.length} request${requests.length === 1 ? "" : "s"} may already be public.`}
+        </p>
+      )}
+
+      <div className="flex flex-col gap-3">
+        {requests.map((request) => (
+          <RequestCard
+            key={request.id}
+            request={request}
+            rightSlot={
+              request.publiclyAvailable ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#e6f6ec] px-2.5 py-0.5 text-xs font-semibold text-leaf">
+                  <Globe size={11} />
+                  Already public
+                </span>
+              ) : undefined
+            }
+          >
+            {request.publiclyAvailable && request.publicSource && (
+              <div className="mt-3 rounded-md bg-leaf-wash p-3 text-[13px] text-ink-2">
+                <p className="font-medium">
+                  Found at:{" "}
+                  <a
+                    href={request.publicSource.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-ink-blue underline underline-offset-2"
+                  >
+                    {request.publicSource.title}
+                    <ExternalLink size={11} />
+                  </a>
+                </p>
+                <p className="mt-1.5 text-xs text-muted">
+                  Still want it as an official certified copy? Leave this request as is -- nothing
+                  here removes it for you.
+                </p>
+              </div>
+            )}
+          </RequestCard>
+        ))}
+      </div>
+    </div>
   );
 }
 

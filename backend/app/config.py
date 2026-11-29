@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     # The OAuth client id of "Sign in with Google" (public, not a secret), the same one the website
     # is built with as VITE_GOOGLE_CLIENT_ID. Empty: signing in is off, and all else works.
     google_client_id: str = ""
+    # Off by default: a paid Groq call, reached only for a scanned page PaddleOCR still can't
+    # read (empty or garbled) after preprocessing -- not a replacement for PaddleOCR, a fallback
+    # for the pages it genuinely fails on. Needs a vision-capable model name in vision_model.
+    use_vision_ocr: bool = False
+    vision_model: str = ""
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     # Also allowed: browser origins matching this regular expression, e.g. every Vercel address of
     # the site (the production domain plus each deployment's own URL). Empty: none.
