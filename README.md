@@ -103,6 +103,14 @@ The AI runs on Groq (`USE_LLM_DRAFTING`); without it every step falls back to te
 says so, never to invented content. `demo/DEMO.md` is a five-minute demo script, and
 `demo/sample-pio-reply.pdf` a made-up reply to try the analysis with.
 
+### Apply fix
+
+Each check the PIO review fails can be fixed on its own (`app/services/pio_fix.py`): a line the Act
+supplies goes in at once, the period and the place need one detail from the citizen, and anything
+else is reworded by the AI and shown before it is applied. A fix is kept only if its check now
+passes, no other check fails because of it, and it adds no number, date or blank of its own. The
+new score shows at once, and the fix can be undone.
+
 ### Accounts
 
 Signing in is optional. The browser gets an ID token from Google's button (whose script is loaded

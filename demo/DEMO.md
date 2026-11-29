@@ -41,8 +41,9 @@ for the right ones and are not fobbed off.
 6. **Draft.** One application: Section 6(1), the location, numbered requests, a Section 6(3)
    transfer clause, with your details in the letter. Switch to **हिंदी**. Copy, or **PDF**
    (print or save as PDF, with any photos as extra pages). **Check like a PIO** scores it out of
-   10 (the score lands as a rubber stamp, on the review and on the letter) and can suggest a
-   safer version. Note the dates: the reply is due in 30 days, then the appeal window.
+   10 (the score lands as a rubber stamp, on the review and on the letter). Each problem has its
+   own **Apply fix**: one click for the lines the Act supplies, one detail for the period or the
+   place, and wording from the AI (shown first) for the rest. Or use the safer version it suggests. Note the dates: the reply is due in 30 days, then the appeal window.
 7. **Got the reply? Analyse it.** Upload `demo/sample-pio-reply.pdf` (a made-up reply,
    labelled as a sample). Each request gets a finding with the line of the reply it is based
    on: answered via an annexure, "not maintained", a fee demanded, an exemption claimed under
