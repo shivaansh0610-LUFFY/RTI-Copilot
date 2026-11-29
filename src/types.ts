@@ -163,6 +163,10 @@ export interface ReviewPointNote {
   officerSays: string;
 }
 
+// How a failed check can be fixed with one button: at once, with one detail from the citizen,
+// or with wording from the AI that the citizen sees before applying it.
+export type FixKind = "instant" | "detail" | "ai";
+
 export interface ReviewCheck {
   id: string;
   label: string;
@@ -171,6 +175,7 @@ export interface ReviewCheck {
   section?: string;
   fix?: string;
   notes: ReviewPointNote[];
+  fixKind?: FixKind; // only when it failed and a button can fix it
 }
 
 // Something the AI, playing the officer, noticed about one point. Not part of the score.
@@ -194,4 +199,19 @@ export interface DraftReview {
   aiNotes?: ReviewAiNote[];
   improved?: ImprovedDraft;
   aiUsed: boolean;
+}
+
+// One changed stretch of the letter: lines taken out, lines put in.
+export interface FixChange {
+  before?: string;
+  after?: string;
+}
+
+// POST /review-draft/fix: the letter with one check fixed, and its review on the fixed rules.
+export interface AppliedFix {
+  text: string;
+  kind: FixKind;
+  summary: string;
+  changes: FixChange[];
+  review: DraftReview;
 }

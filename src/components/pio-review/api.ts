@@ -1,4 +1,4 @@
-import type { DraftReview } from "../../types";
+import type { AppliedFix, DraftReview, FixChange } from "../../types";
 import { apiFetch } from "../../apiFetch";
 
 const API_URL: string | undefined = import.meta.env.VITE_API_URL;
@@ -18,4 +18,35 @@ export async function reviewDraft(draftText: string): Promise<DraftReview> {
   });
   if (!response.ok) throw new Error(`POST /review-draft failed with status ${response.status}`);
   return response.json();
+}
+
+// A fix the server would not make, with its reason for the citizen ("Pick the period...").
+export class FixRefused extends Error {}
+
+// POST /review-draft/fix: one failed check fixed. `detail` is the period's key or the place;
+// `avoid` holds earlier AI wordings (see wording) the citizen asked to replace.
+export async function applyFix(
+  draftText: string,
+  checkId: string,
+  options: { detail?: string; avoid?: string[] } = {},
+): Promise<AppliedFix> {
+  if (!API_URL) throw new ReviewUnavailable("The PIO review needs the RTI Copilot server.");
+  const response = await apiFetch(`${API_URL}/review-draft/fix`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ draftText, checkId, detail: options.detail, avoid: options.avoid ?? [] }),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new FixRefused(typeof body?.detail === "string" ? body.detail : "We couldn't apply this fix. Please try again.");
+  }
+  return response.json();
+}
+
+// What a fix put in, as one text, the same way the server joins it (pio_fix.wording).
+export function wording(changes: FixChange[]): string {
+  return changes
+    .map((change) => change.after)
+    .filter(Boolean)
+    .join("\n");
 }
