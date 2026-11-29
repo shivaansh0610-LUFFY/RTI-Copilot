@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { FiledCase, ResponseAnalysis } from "../../types";
 import ResponseAnalysisWizard from "./index";
@@ -112,7 +112,7 @@ test("without a drafted case it says it is showing sample data", () => {
   expect(screen.queryByText(/simulate/i)).toBeNull();
 });
 
-test("the findings mark the line of the reply each one rests on, numbered by its request", async () => {
+test("each finding shows the quote of the reply it rests on, numbered by its request", async () => {
   vi.mocked(analyseResponse).mockResolvedValue(ANALYSIS);
   render(<ResponseAnalysisWizard filedCase={FILED} onFileFollowUp={() => {}} />);
   upload();
@@ -120,11 +120,12 @@ test("the findings mark the line of the reply each one rests on, numbered by its
   next();
   next(); // findings
 
-  const mark = screen.getByText(/Deposit Rs. 46/);
-  expect(mark.tagName).toBe("MARK");
-  // A fee asked for is a next step, not a refusal: grey, not red.
-  expect(mark.className).toContain("hl-info");
-  expect(mark.parentElement?.textContent).toMatch(/^2/);
+  const quote = screen.getByText(/Deposit Rs. 46/);
+  expect(quote.tagName).toBe("BLOCKQUOTE");
+  // A fee asked for is a next step, not a refusal: grouped under the "Fee demanded" finding.
+  const finding = quote.closest("li") as HTMLElement;
+  expect(within(finding).getByText("Fee demanded")).toBeTruthy();
+  expect(within(finding).getByText("2")).toBeTruthy();
   // The finding with no line behind it is still listed.
   expect(screen.getByText("The reply does not mention the work order.")).toBeTruthy();
 });

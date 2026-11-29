@@ -15,11 +15,11 @@ from ingest import extract
 
 @pytest.fixture(autouse=True)
 def no_real_ocr(monkeypatch):
-    """OCR shells out to a real Tesseract install that tests must never reach for -- it would
-    make the suite slow, dependent on whatever binary/language data happens to be on the
-    machine running the tests, and off in CI where Tesseract isn't installed. This stubs out
-    only the recognition step, so _ocr_page's own rendering logic still runs (cheap, local, no
-    subprocess); tests of OCR itself give their own fake recognizer instead."""
+    """OCR loads real PaddleOCR model weights (downloading them on first use) that tests must
+    never reach for -- it would make the suite slow, network-dependent, and off in CI where
+    nothing has been downloaded. This stubs out only the recognition step, so _ocr_page's own
+    rendering logic still runs (cheap, local, no model); tests of OCR itself give their own fake
+    recognizer instead."""
     monkeypatch.setattr(extract, "_recognize_text", lambda image_bytes: "")
 
 

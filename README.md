@@ -192,14 +192,15 @@ Mac); a rerun that has nothing to do takes under a second. Search them with
 `app.services.retrieval.search_passages(query, k)`.
 
 A page with (almost) no selectable text -- a scanned manual, a photocopied PIO
-reply uploaded for response analysis -- is read with OCR (Tesseract, via
-`pytesseract`) instead of being skipped. This needs the `tesseract` binary
-installed separately (it is not a pip package) -- on Windows that's
-https://github.com/UB-Mannheim/tesseract/wiki, with `TESSERACT_CMD` settable
-if it lands somewhere other than the default `C:\Program Files\Tesseract-OCR`.
-Hindi language data ships in `backend/tessdata/` so no extra download is
-needed beyond the binary itself. A scanned page takes noticeably longer than
-a text page to ingest or analyse.
+reply uploaded for response analysis -- is read with OCR (PaddleOCR) instead
+of being skipped. It is a plain pip dependency, no separate binary install
+needed; its English and Devanagari (Hindi) model weights download once, the
+first time a scanned page is OCR'd, and are cached afterwards, so the first
+OCR on a fresh machine or a freshly deployed server needs outbound internet
+and takes noticeably longer than later ones. A scanned page takes noticeably
+longer than a text page to ingest or analyse either way. If a page is still
+unreadable after that (`USE_VISION_OCR`), it is re-read by a vision-capable
+Groq model instead -- see `.env.example`.
 
 The tests never load that model. A few of them (`test_load_documents.py`,
 `test_retrieval.py`, `test_case_store.py`, `test_case_requests.py`,

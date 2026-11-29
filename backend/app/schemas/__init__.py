@@ -9,6 +9,7 @@ from app.schemas.drafting import (
 )
 from app.schemas.geocode import GeocodeBody, GeocodeResult
 from app.schemas.requests import Citation, InformationRequest, PublicSource
+from app.schemas.text_extract import ExtractedText
 
 __all__ = [
     "CaseCreate",
@@ -19,6 +20,7 @@ __all__ = [
     "DecomposeBody",
     "DraftBody",
     "DraftResponse",
+    "ExtractedText",
     "GeocodeBody",
     "GeocodeResult",
     "InformationRequest",

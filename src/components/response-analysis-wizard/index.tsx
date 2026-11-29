@@ -18,8 +18,10 @@ import {
   startReplyCase,
   classifyResponse,
   draftAppeal,
+  extractText,
   ingestResponse,
 } from "./mocks";
+import { loadRtis, type TrackedRti } from "../tracker/tracking";
 import { AlignStep, ClassifyStep, SummaryStep, UploadStep } from "./steps";
 import {
   PageContainer,
@@ -107,6 +109,28 @@ export default function ResponseAnalysisWizard({
   function changeQuestions(next: string) {
     setQuestions(next);
     startAgain();
+  }
+
+  // Previously drafted RTIs this browser remembers, offered as a one-click way to supply the
+  // original requests. Only loaded when they could actually be used (direct, no drafted case).
+  const myRtis = direct ? loadRtis().filter((rti) => rti.requests.length > 0) : [];
+
+  function pickRti(rti: TrackedRti) {
+    changeQuestions(rti.requests.map((request) => request.title).join("\n"));
+  }
+
+  const [isExtracting, setIsExtracting] = useState(false);
+  const [extractError, setExtractError] = useState("");
+
+  function extractOriginal(originalFile: File) {
+    setIsExtracting(true);
+    setExtractError("");
+    extractText(originalFile)
+      .then((text) => changeQuestions(questions.trim() ? `${questions}\n${text}` : text))
+      .catch((error: unknown) =>
+        setExtractError(error instanceof Error ? error.message : "We couldn't read that file."),
+      )
+      .finally(() => setIsExtracting(false));
   }
 
   // New inputs after a finished analysis get a case of their own; after a failed one (nothing
@@ -249,6 +273,12 @@ export default function ResponseAnalysisWizard({
             <UploadStep
               questions={direct ? questions : undefined}
               onQuestionsChange={changeQuestions}
+              questionsRequired={direct}
+              myRtis={myRtis}
+              onPickRti={pickRti}
+              onExtractOriginal={direct ? extractOriginal : undefined}
+              isExtracting={isExtracting}
+              extractError={extractError}
               file={file}
               onFileSelect={selectFile}
               onProcess={handleProcess}
@@ -259,22 +289,11 @@ export default function ResponseAnalysisWizard({
           )}
 
           {step === "align" && (
-            <AlignStep
-              requests={requests}
-              alignment={alignment}
-              passages={ingestResult?.passages ?? []}
-              pointsFromReply={pointsFromReply}
-            />
+            <AlignStep requests={requests} alignment={alignment} pointsFromReply={pointsFromReply} />
           )}
 
           {step === "classify" && (
-            <ClassifyStep
-              requests={requests}
-              results={classifications}
-              passages={ingestResult?.passages ?? []}
-              summary={summary}
-              partial={partial}
-            />
+            <ClassifyStep requests={requests} results={classifications} summary={summary} partial={partial} />
           )}
 
           {step === "summary" && (

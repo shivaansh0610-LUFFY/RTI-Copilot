@@ -87,6 +87,9 @@ test("a drafted application appears in My RTIs, and filing it shows the reply de
   fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
   await screen.findByText(/has been broken down/);
   fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+  // The public-info check, before the officer check.
+  await screen.findByText(/might already be published/);
+  fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
   // The demo's "Details of amount spent" is too vague: the officer check says so.
   await screen.findByText("The officer could use an excuse on 1 of 2 requests.");
   fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
