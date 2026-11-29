@@ -233,13 +233,41 @@ def rule_score(text: str) -> tuple[int, dict[str, bool]]:
     return sum(passed.values()), passed
 
 
+def without_blank_lines(text: str) -> str:
+    """The text without the lines that are only a label and a blank ("Name: [Your name]")."""
+    kept = [line for line in text.splitlines() if not _BLANK_LINE.match(line)]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+
+
+# How a failed check is fixed with the Apply fix button (app.services.pio_fix): a line the Act
+# supplies goes in at once, the period and the place need one detail only the citizen knows,
+# and the rest is reworded by the AI.
+INSTANT_FIXES = {"RTI_ACT", "TRANSFER"}
+DETAIL_FIXES = {"PERIOD", "PLACE"}
+
+
+def fix_kind(check_id: str, text: str, *, ai: bool) -> str | None:
+    if check_id in INSTANT_FIXES:
+        return "instant"
+    if check_id == "NO_BLANKS" and not _BLANK.search(without_blank_lines(text)):
+        return "instant"  # every blank is on a line of its own, which can just go
+    if check_id in DETAIL_FIXES:
+        return "detail"
+    return "ai" if ai else None
+
+
 # --- the review --------------------------------------------------------------------------------
 
 
-def review_draft(text: str, *, use_ai: bool) -> DraftReview:
+def review_draft(text: str, *, use_ai: bool, offer_ai_fixes: bool | None = None) -> DraftReview:
     """The score comes from the fixed rules alone, so the same text always gets the same score,
     and an improved version's score is exactly what the citizen sees after using it. What the
-    AI adds about particular points is shown beside the checks, without moving the score."""
+    AI adds about particular points is shown beside the checks, without moving the score.
+
+    `offer_ai_fixes`: whether a failed check may offer a fix worded by the AI (by default, when
+    the AI reads the letter here)."""
+    if offer_ai_fixes is None:
+        offer_ai_fixes = use_ai
     text = text.strip()
     point_issues = rule_point_issues(text)
     passed = _results(text, point_issues)
@@ -267,7 +295,10 @@ def review_draft(text: str, *, use_ai: bool) -> DraftReview:
         score=score,
         out_of=len(CHECKS),
         verdict="ready" if score >= 9 else "fix" if score >= 6 else "weak",
-        checks=[_check(check, passed[check.id], point_issues) for check in CHECKS],
+        checks=[
+            _check(check, passed[check.id], point_issues, None if passed[check.id] else fix_kind(check.id, text, ai=offer_ai_fixes))
+            for check in CHECKS
+        ],
         ai_notes=ai_notes,
         improved=improved,
         ai_used=ai_used,
@@ -278,7 +309,7 @@ def _officer_says(code: str) -> str:
     return COMPLAINT_SAYS if code == "COMPLAINT_TONE" else EXCUSES[code].officer_says
 
 
-def _check(check: Check, passed: bool, point_issues: dict[int, list[str]]) -> ReviewCheck:
+def _check(check: Check, passed: bool, point_issues: dict[int, list[str]], kind: str | None) -> ReviewCheck:
     notes = []
     if not passed:
         for number in sorted(point_issues):
@@ -293,6 +324,7 @@ def _check(check: Check, passed: bool, point_issues: dict[int, list[str]]) -> Re
         section=check.section,
         fix=None if passed else check.fix,
         notes=notes,
+        fix_kind=kind,
     )
 
 
@@ -315,8 +347,7 @@ def _improved(original: str, rewrite: str, original_passed: dict[str, bool]) -> 
 def _tidy(text: str) -> str:
     """Trailing spaces off, and lines that are only a label and a blank ("Name: [Your name]")
     out: the portal asks for name and address in its own fields."""
-    lines = [line.rstrip() for line in text.strip().splitlines() if not _BLANK_LINE.match(line)]
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    return without_blank_lines("\n".join(line.rstrip() for line in text.strip().splitlines()))
 
 
 def usable_rewrite(original: str, rewrite: object) -> bool:
