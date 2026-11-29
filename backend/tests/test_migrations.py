@@ -15,7 +15,7 @@ import app.models  # noqa: F401
 from app.db import Base
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-TABLES = ["cases", "requests", "sources", "documents", "passages"]
+TABLES = ["cases", "requests", "sources", "documents", "passages", "users", "login_sessions", "saved_rtis"]
 
 
 @pytest.fixture
@@ -56,13 +56,13 @@ def test_there_is_a_single_migration_head(alembic_config: Config) -> None:
     assert len(ScriptDirectory.from_config(alembic_config).get_heads()) == 1
 
 
-def test_upgrade_creates_the_extension_then_the_five_tables(upgrade_sql: str) -> None:
+def test_upgrade_creates_the_extension_then_the_tables(upgrade_sql: str) -> None:
     extension = upgrade_sql.index("CREATE EXTENSION IF NOT EXISTS vector")
     positions = [upgrade_sql.index(f"CREATE TABLE {name} (") for name in TABLES]
     assert extension < min(positions)
     # Parents before the tables that reference them.
     assert positions == sorted(positions)
-    assert len(re.findall(r"CREATE TABLE (?!alembic_version)", upgrade_sql)) == 5
+    assert len(re.findall(r"CREATE TABLE (?!alembic_version)", upgrade_sql)) == len(TABLES)
 
 
 def test_upgrade_adds_the_gin_index_on_tsv(upgrade_sql: str) -> None:

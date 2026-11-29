@@ -57,6 +57,7 @@ def deterministic_settings(monkeypatch):
     # A developer's own Cloudflare keys must not send the tests' embeddings to Cloudflare.
     monkeypatch.setattr(settings, "cloudflare_account_id", "")
     monkeypatch.setattr(settings, "cloudflare_api_token", "")
+    monkeypatch.setattr(settings, "google_client_id", "")
 
 
 @pytest.fixture

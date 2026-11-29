@@ -73,6 +73,27 @@ EXPECTED: dict[str, dict[str, tuple[type, bool]]] = {
         "embedding": (Vector, True),
         "tsv": (TSVECTOR, False),
     },
+    "users": {
+        "id": (Uuid, False),
+        "google_sub": (String, False),
+        "email": (String, False),
+        "name": (String, False),
+        "created_at": (DateTime, False),
+    },
+    "login_sessions": {
+        "id": (Uuid, False),
+        "user_id": (Uuid, False),
+        "token_hash": (String, False),
+        "created_at": (DateTime, False),
+        "expires_at": (DateTime, False),
+    },
+    "saved_rtis": {
+        "id": (Uuid, False),
+        "user_id": (Uuid, False),
+        "key": (String, False),
+        "data": (JSONB, False),
+        "changed_at": (DateTime, False),
+    },
 }
 
 STRING_LENGTHS = {
@@ -110,8 +131,8 @@ def foreign_keys(name: str) -> dict[str, tuple[str, str | None]]:
     }
 
 
-def test_metadata_has_exactly_the_five_tables() -> None:
-    assert set(Base.metadata.tables) == {"cases", "requests", "sources", "documents", "passages"}
+def test_metadata_has_exactly_the_listed_tables() -> None:
+    assert set(Base.metadata.tables) == set(EXPECTED)
 
 
 @pytest.mark.parametrize("name", EXPECTED)
@@ -141,7 +162,7 @@ def test_every_id_is_a_uuid_primary_key_generated_in_python() -> None:
 
 def test_all_models_inherit_from_the_shared_base_and_are_exported() -> None:
     exported = [getattr(models, n) for n in models.__all__]
-    assert len(exported) == 5
+    assert len(exported) == len(EXPECTED)
     assert all(issubclass(model, Base) for model in exported)
     assert {model.__tablename__ for model in exported} == set(EXPECTED)
 
