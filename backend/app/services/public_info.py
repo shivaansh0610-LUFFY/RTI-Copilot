@@ -105,34 +105,72 @@ def _has_pwd_row(text: str) -> bool:
 
 
 def _live_road_project_source(title: str) -> _PublicSourceRef | None:
-    """A live PWD Delhi project whose name mentions every significant word of the request
-    title (e.g. a road name), straight from the department's own Work Report feed
-    (app.services.pwd_road_projects) -- not pre-ingested, asked fresh every time (bar a few
-    minutes of memory). Only the categories the request is about are read, all their pages.
-    A fetch failure is skipped, not raised, same as the status check above."""
+    """A live PWD Delhi project that matches the request, straight from the department's own
+    Work Report feed (app.services.pwd_road_projects) -- not pre-ingested, asked fresh every
+    time (bar a few minutes of memory). Only the categories the request is about are read, all
+    their pages. A fetch failure is skipped, not raised, same as the status check above.
+
+    A project matches when its name mentions every significant word of the request title, or
+    when the request asks for a contract-type record (work order, contract, tender...) for a
+    stretch of road and the project's name names every road of that stretch (_road_names).
+    The second rule is what lets a normally worded request ("Copy of work order ... for New
+    Rohtak Road from Military Road to Rani Jhansi Road near Karol Bagh") match: its "copy",
+    "order", "Karol Bagh" are never in a project name. It is limited to contract-type records
+    because that is what a project entry actually shows (contractor, sanction, dates) -- not an
+    inspection report or a bill. Of several matches the shortest name wins: a project for this
+    one stretch rather than a contract that lists it among a dozen roads."""
     words = _title_words(title)
     if not words:
         return None
+    roads = _road_names(title) if _CONTRACT_RECORD.search(title) else []
     try:
         projects = pwd_road_projects.fetch_projects_for(title)
     except pwd_road_projects.RoadProjectsFetchError:
         logger.warning("PWD projects feed unreachable, skipping", exc_info=True)
         return None
-    for project in projects:
-        if words <= _title_words(project.searchable_text):
-            # project.url (the API record) looks more specific but the site refuses direct
-            # browser navigation to it ("Direct browser access to API endpoints is not
-            # allowed") -- confirmed by hand, not assumed. The link goes to the real,
-            # browsable search page instead; its own "Project ID / Name" search box (and the
-            # API behind it) finds this project by project_id, confirmed by hand -- so a
-            # citizen who pastes it in gets back exactly this one record, proof the citation
-            # is real without needing a clickable deep link.
-            label = project.name if len(project.name) <= 80 else project.name[:77] + "..."
-            return _PublicSourceRef(
-                title=f"PWD Delhi Work Report (live), Project ID {project.project_id}: {label}",
-                url=pwd_road_projects.SOURCE_PAGE_URL,
-            )
-    return None
+    matches = [
+        project
+        for project in projects
+        if words <= _title_words(project.searchable_text)
+        or (len(roads) >= 2 and all(_has_phrase(project.name, road) for road in roads))
+    ]
+    if not matches:
+        return None
+    project = min(matches, key=lambda project: len(project.name))
+    # project.url (the API record) looks more specific but the site refuses direct browser
+    # navigation to it ("Direct browser access to API endpoints is not allowed") -- confirmed
+    # by hand, not assumed. The link goes to the real, browsable search page instead; its own
+    # "Project ID / Name" search box (and the API behind it) finds this project by project_id,
+    # confirmed by hand -- so a citizen who pastes it in gets back exactly this one record,
+    # proof the citation is real without needing a clickable deep link.
+    label = project.name if len(project.name) <= 80 else project.name[:77] + "..."
+    return _PublicSourceRef(
+        title=f"PWD Delhi Work Report (live), Project ID {project.project_id}: {label}",
+        url=pwd_road_projects.SOURCE_PAGE_URL,
+    )
+
+
+# The records a PWD project entry actually shows: who got the work, for how much, when.
+_CONTRACT_RECORD = re.compile(
+    r"\bwork\s*orders?\b|\bcontracts?\b|\bcontractors?\b|\btenders?\b|\bsanction|\bestimates?\b"
+    r"|\bresurfac",
+    re.IGNORECASE,
+)
+# A named road: one to four capitalised words, then Road/Marg/Lane/Street ("New Rohtak Road",
+# "Rani Jhansi Road", "D.B. Gupta Road"). Case-sensitive on purpose: "the road" is not a name.
+_ROAD_NAME = re.compile(r"\b(?:[A-Z][A-Za-z.]*\s+){1,4}(?:Road|Marg|Lane|Street)\b")
+
+
+def _road_names(title: str) -> list[str]:
+    return [_normalise(name) for name in _ROAD_NAME.findall(title)]
+
+
+def _has_phrase(text: str, phrase: str) -> bool:
+    return f" {phrase} " in f" {_normalise(text)} "
+
+
+def _normalise(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
 
 
 def _title_words(text: str) -> set[str]:

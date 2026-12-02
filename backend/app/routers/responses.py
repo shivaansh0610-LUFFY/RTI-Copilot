@@ -13,7 +13,7 @@ AI_OFF = "AI analysis is switched off on this server (USE_LLM_DRAFTING), so read
 
 @router.post("/response", response_model=ResponseAnalysis, response_model_exclude_none=True)
 def analyse_response(
-    case: CaseDep, session: SessionDep, file: UploadFile = File(...), questions: str | None = Form(None, max_length=5000)
+    case: CaseDep, session: SessionDep, file: UploadFile = File(...), questions: str | None = Form(None, max_length=15000)
 ) -> ResponseAnalysis:
     """Upload the PIO's reply (a PDF with selectable text, or .txt) and get, for each of the
     case's stored requests, how the reply dealt with it. The file itself is not stored.

@@ -484,6 +484,7 @@ export function PublicInfoStep({
                     <ExternalLink size={11} />
                   </a>
                 </p>
+                <CheckById sourceTitle={request.publicSource.title} />
                 <p className="mt-1.5 text-xs text-muted">
                   Still want it as an official certified copy? Leave this request as is -- nothing
                   here removes it for you.
@@ -1010,5 +1011,37 @@ function EnclosurePhoto({ photo }: { photo: File }) {
       alt="An enclosed photo of the issue"
       className="h-16 w-16 rounded-md border border-edge object-cover"
     />
+  );
+}
+
+// The PWD Work Report site refuses deep links to one project, so the "Found at" link can
+// only open its search page. This spells out the Project ID to type there, with a copy button.
+function CheckById({ sourceTitle }: { sourceTitle: string }) {
+  const [copied, setCopied] = useState(false);
+  const projectId = /Project ID ([A-Za-z0-9-]+)/.exec(sourceTitle)?.[1];
+  if (!projectId) return null;
+  const copy = () => {
+    navigator.clipboard
+      ?.writeText(projectId)
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      })
+      .catch(() => {});
+  };
+  return (
+    <p className="mt-1.5 text-xs text-ink-2">
+      To check it yourself: open <span className="font-medium">pwddelhi.gov.in/project-work-report</span>{" "}
+      and type this into its "Project ID / Name" search box:{" "}
+      <code className="rounded bg-paper px-1.5 py-0.5 font-mono text-[12px] font-semibold">{projectId}</code>{" "}
+      <button
+        type="button"
+        onClick={copy}
+        className="inline-flex items-center gap-1 align-middle text-ink-blue underline underline-offset-2"
+      >
+        {copied ? <Check size={11} /> : <Copy size={11} />}
+        {copied ? "Copied" : "Copy ID"}
+      </button>
+    </p>
   );
 }
