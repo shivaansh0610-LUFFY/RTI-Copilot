@@ -17,4 +17,4 @@ def extract_text(file: UploadFile = File(...)) -> ExtractedText:
         _, passages, _ = response_analysis.read_reply(file.filename or "", data)
     except response_analysis.UnreadableReply as error:
         raise HTTPException(422, str(error)) from error
-    return ExtractedText(text="\n".join(passage.text for passage in passages))
+    return ExtractedText(text=response_analysis.questions_only("\n".join(passage.text for passage in passages)))

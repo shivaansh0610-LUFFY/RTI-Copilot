@@ -302,6 +302,76 @@ def test_a_project_in_a_non_road_category_can_match(monkeypatch):
     assert "PWD-9" in result.public_source.title
 
 
+MULTI_ROAD_CONTRACT = RoadProject(
+    id=2,
+    project_id="PWD-2026-0131",
+    name=(
+        "Resurfacing of Arya Samaj Road (from Saraswati Marg to Road No. 3), D.B. Gupta Road "
+        "(from Military Road to Kalka Das Chowk), New Rohtak Road (from Military Road to Rani "
+        "Jhansi Road), Pyarelal Road (From Faiz road to Military Road) and Rani Jhansi Road, dg 2025-26."
+    ),
+    status="ongoing",
+    tender_status="awarded",
+)
+ONE_STRETCH = RoadProject(
+    id=3,
+    project_id="PWD-2025-0023",
+    name="Resurfacing of New Rohtak Road (from Military Road to Rani Jhansi Road) under Sub Division - 1, dg 2025-26.",
+    status="ongoing",
+    tender_status="awarded",
+)
+WORDED_LIKE_THE_APP = (
+    "Copy of work order and contract details for resurfacing works on New Rohtak Road "
+    "from Military Road to Rani Jhansi Road near Karol Bagh"
+)
+
+
+def test_a_contract_request_for_a_named_stretch_matches_the_most_specific_project(monkeypatch):
+    # The app's own wording has words no project name holds ("copy", "order", "Karol Bagh"),
+    # so the every-word rule misses it; the road names of the stretch still find it, and of
+    # the two projects that name them, the one for just this stretch wins.
+    monkeypatch.setattr(
+        public_info.pwd_road_projects, "fetch_projects_for", lambda text: [MULTI_ROAD_CONTRACT, ONE_STRETCH]
+    )
+
+    request = REQUEST.model_copy(update={"title": WORDED_LIKE_THE_APP})
+    result = public_info.check_public_info([request])[0]
+
+    assert result.publicly_available is True
+    assert "Project ID PWD-2025-0023" in result.public_source.title
+
+
+def test_an_inspection_report_is_not_matched_by_road_names_alone(monkeypatch):
+    # A project entry shows the contract, not an inspection report, so naming the same
+    # stretch is not enough for a record the project entry does not hold.
+    monkeypatch.setattr(public_info.pwd_road_projects, "fetch_projects_for", lambda text: [ONE_STRETCH])
+
+    request = REQUEST.model_copy(
+        update={
+            "title": "Copy of inspection report on the condition of New Rohtak Road from Military Road "
+            "to Rani Jhansi Road near Karol Bagh"
+        }
+    )
+    with database_session("sqlite") as session:
+        stub_keyword_statement(monkeypatch, {})
+        result = public_info.check_public_info([request], session=session)[0]
+
+    assert result.publicly_available is False
+
+
+def test_one_road_name_alone_is_not_enough(monkeypatch):
+    # "New Rohtak Road" alone is in dozens of projects; only a stretch (two or more road
+    # names) is specific enough to call one of them the record asked for.
+    monkeypatch.setattr(public_info.pwd_road_projects, "fetch_projects_for", lambda text: [ONE_STRETCH])
+
+    request = REQUEST.model_copy(update={"title": "Copy of the work order for repairs on New Rohtak Road near Karol Bagh"})
+    with database_session("sqlite") as session:
+        stub_keyword_statement(monkeypatch, {})
+        result = public_info.check_public_info([request], session=session)[0]
+
+    assert result.publicly_available is False
+
+
 def test_a_records_request_not_in_the_live_feed_falls_back_to_the_corpus(monkeypatch):
     project = RoadProject(
         id=1, project_id="PWD-1", name="Guru Ravidass Road works", status="working", tender_status="awarded"

@@ -50,12 +50,14 @@ OCR_DPI = 300
 # almost none of them is a decoding failure, not unusual writing, and is sent to OCR too.
 GARBLED_WORD_RE = re.compile(r"[A-Za-zऀ-ॿ]+")
 GARBLED_MIN_WORDS = 20  # too little text to judge the ratio confidently below this
-# Real prose runs about 0.40 (measured on a clean RTI reply paragraph); a page whose font
-# encoding is decoded wrong usually still keeps many of its short, common words intact (a real
-# scanned reply measured at 0.21) -- only the rarer, longer words get mangled -- so the ratio
-# that flags a page as garbled needs to sit well above "obviously fine" without reaching all the
-# way down to "nearly no real words survived" (which is closer to 0.03).
-GARBLED_MAX_COMMON_RATIO = 0.25
+# Only a page where nearly no real words survived is flagged. Clean, digitally made pages score
+# far lower than one paragraph of prose suggests: TRAI's own RTI application and reply pages
+# measured 0.12-0.20, CPWD manual pages as low as 0.036 -- lists, tables and headings use few
+# function words. A cutoff of 0.25 sent every one of those to OCR, which is slow and ran the
+# API out of memory on a 4-page application. A partly garbled scan (some pages measured
+# 0.1-0.25) overlaps the clean range, so no cutoff catches it without flagging clean pages too;
+# this one catches only real gibberish (the Adobe Scan page in the tests measures about 0).
+GARBLED_MAX_COMMON_RATIO = 0.03
 _COMMON_WORDS = frozenset(
     # English function words, frequent enough to appear in almost any real paragraph.
     "the of and to a in is for on that by with as this it be are was an at from or not will "

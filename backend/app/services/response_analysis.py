@@ -218,6 +218,29 @@ def requests_from_questions(text: str) -> list[InformationRequest]:
     return [_request(index, line, category="Your question") for index, line in enumerate([line for line in lines if line], start=1)]
 
 
+_NUMBERED = re.compile(r"^\s*(?:Q\.?\s*)?\(?\d{1,2}[.)]\s+")
+
+
+def questions_only(text: str) -> str:
+    """An uploaded application cut down to its numbered questions, one per line.
+
+    A filed application has more than questions: a header (registration number, name,
+    address), a subject line, sub-parts ("b. If not permitted, ...") on lines of their own.
+    requests_from_questions makes every line a question, so here everything before the first
+    numbered line is dropped and an unnumbered line is joined to the question above it. Text
+    with fewer than two numbered lines is returned as it was: the citizen can still edit it."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if sum(1 for line in lines if _NUMBERED.match(line)) < 2:
+        return text
+    questions: list[str] = []
+    for line in lines:
+        if _NUMBERED.match(line):
+            questions.append(line)
+        elif questions:
+            questions[-1] = f"{questions[-1]} {line}"
+    return "\n".join(questions)
+
+
 def for_follow_up(requests: list[InformationRequest], authority: str | None) -> list[InformationRequest]:
     """A reply's requests, with who to ask and for which period, ready for a follow-up RTI."""
     return [

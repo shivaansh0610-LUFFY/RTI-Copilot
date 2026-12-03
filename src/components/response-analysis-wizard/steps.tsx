@@ -170,7 +170,7 @@ export function UploadStep({
             value={questions}
             onChange={(e) => onQuestionsChange?.(e.target.value)}
             rows={4}
-            maxLength={5000}
+            maxLength={15000}
             disabled={Boolean(ingestResult) || isProcessing}
             placeholder={"e.g. 1. Copy of the work order for the repair of Ring Road\n2. Copies of the Measurement Book entries"}
             className="paper-field p-3 font-serif text-[15px] leading-relaxed"

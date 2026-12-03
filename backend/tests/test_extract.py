@@ -303,6 +303,27 @@ def test_a_short_unusual_page_is_not_mistaken_for_garbled(monkeypatch, tmp_path)
     assert "should never appear" not in pdf_pages(path)[0]
 
 
+# Shaped like the first page of a real online RTI application (TRAI's, Sept 2025): labelled
+# fields and terse questions, so few "the/of/and" -- it measured 0.18, a clean page, not garbled.
+FORM_LIKE_PAGE = (
+    "RTI REQUEST DETAILS Registration Number TRAOI Date Receipt Transferred From Department "
+    "Telecommunications Type Receipt Online Receipt Language Request English Name Gender Male "
+    "Address Pincode State Delhi Country India Phone Number Mobile Number Email Status Urban "
+    "Education Status Graduate Above Poverty Line Citizenship Indian Amount Paid Mode Payment "
+    "Payment Gateway Request Pertains Information Sought What data privacy clauses provisions "
+    "mandated by the Department Authority that telecom operators must comply with while handling "
+    "subscriber data including mobile numbers usage patterns location"
+)
+
+
+def test_a_clean_form_like_page_is_not_sent_to_ocr(monkeypatch, tmp_path):
+    monkeypatch.setattr(extract, "_recognize_text", lambda image_bytes: "should never appear")
+    path = tmp_path / "application.pdf"
+    path.write_bytes(make_pdf([[FORM_LIKE_PAGE]]))
+
+    assert "should never appear" not in pdf_pages(path)[0]
+
+
 # --- OCR image preprocessing ------------------------------------------------------------------
 
 
