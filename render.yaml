@@ -36,8 +36,10 @@ services:
         value: "true"
       - key: USE_CORPUS_CITATIONS
         value: "true"
+      # Real "already public?" check: the corpus on Neon plus the live PWD Delhi work-report
+      # feed, so a request can point to a PWD Project ID. Off, the step uses a fixed sample rule.
       - key: USE_PUBLIC_INFO_LOOKUP
-        value: "false"
+        value: "true"
       - key: CORS_ORIGINS
         value: '["https://rti-copilot-app01.vercel.app"]'
       # And each deployment's own Vercel address (shown in Vercel's dashboard), so opening the
