@@ -25,9 +25,14 @@ if [ "$tables" != 0 ]; then
 fi
 
 echo "Copying from Neon (about a minute)…"
-$compose exec -T -e SOURCE_URL="$source_url" db sh -c \
-  'pg_dump --no-owner --no-privileges --no-publications --no-subscriptions "$SOURCE_URL"' \
-  | $compose exec -T db psql -U rti -d rti_copilot -q -v ON_ERROR_STOP=1 --single-transaction >/dev/null
+# The whole dump goes to a file first and is restored only if pg_dump finished without an error.
+# Piped straight into psql, a dump cut off halfway (a dropped connection) would be restored as if
+# it were complete.
+$compose exec -T -e SOURCE_URL="$source_url" db sh -ec '
+  trap "rm -f /tmp/neon.sql" EXIT
+  pg_dump --no-owner --no-privileges --no-publications --no-subscriptions -f /tmp/neon.sql "$SOURCE_URL"
+  psql -U rti -d rti_copilot -q -v ON_ERROR_STOP=1 --single-transaction -f /tmp/neon.sql >/dev/null
+'
 
 $compose exec -T db psql -U rti -d rti_copilot -Atc \
   "select 'documents: ' || (select count(*) from documents) || ', passages: ' || (select count(*) from passages)"

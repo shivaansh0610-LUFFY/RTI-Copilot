@@ -64,7 +64,11 @@ GOOGLE_CLIENT_ID=           # leave empty for no sign-in button
 ```
 
 `.env` is never committed. The feature switches (`USE_LLM_DRAFTING`, `USE_CORPUS_CITATIONS`,
-`USE_PUBLIC_INFO_LOOKUP`) are already on in `docker-compose.prod.yml`.
+`USE_PUBLIC_INFO_LOOKUP`) are already on in `docker-compose.prod.yml`. If the Groq or Cloudflare
+values are missing, `docker compose` stops and names the one to add.
+
+Keep `POSTGRES_PASSWORD` as it is once step 5 has run: the database keeps the password it was
+created with, so a changed value in `.env` locks the API out.
 
 ## 5. Copy the database from Neon
 
@@ -107,6 +111,22 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 The database and the certificate are kept in Docker volumes, so they survive rebuilds and
 reboots. The containers start again by themselves after a reboot.
+
+## Back up the database
+
+The database lives only on this server. To keep a copy on your laptop (run it on the laptop):
+
+```bash
+ssh root@<IP> 'cd RTI-Copilot && docker compose -f docker-compose.prod.yml exec -T db pg_dump -U rti rti_copilot' | gzip > rti-backup-$(date +%F).sql.gz
+```
+
+To restore it into a new server's empty database, at step 5 instead of the Neon copy:
+
+```bash
+gunzip -c rti-backup-<date>.sql.gz | ssh root@<IP> 'cd RTI-Copilot && docker compose -f docker-compose.prod.yml exec -T db psql -U rti -d rti_copilot -v ON_ERROR_STOP=1 --single-transaction -q'
+```
+
+Or turn on Vultr's Auto Backups for the server (about 20% more a month).
 
 ## When something is wrong
 

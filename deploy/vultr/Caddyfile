@@ -4,6 +4,12 @@
 
 	# The API, with /api taken off: /api/cases reaches the API as /cases.
 	handle_path /api/* {
+		# The API reads at most 10 MB of an upload, but only after the whole request has been
+		# saved to its disk, so a huge upload could fill it. Refuse those here; 20 MB still lets a
+		# 10–20 MB file reach the API and get its own "too large" message.
+		request_body {
+			max_size 20MB
+		}
 		reverse_proxy api:8000
 	}
 
