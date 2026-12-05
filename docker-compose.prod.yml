@@ -45,6 +45,11 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg://rti:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/rti_copilot
+      # Required, so a missing one stops `docker compose` with a message instead of failing
+      # quietly: without Cloudflare this image (no local model) drafts without citations.
+      LLM_API_KEY: ${LLM_API_KEY:?set LLM_API_KEY (Groq) in .env}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:?set CLOUDFLARE_ACCOUNT_ID in .env}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:?set CLOUDFLARE_API_TOKEN in .env}
       LLM_MODEL: ${LLM_MODEL:-openai/gpt-oss-120b}
       USE_LLM_DRAFTING: "true"
       USE_CORPUS_CITATIONS: "true"
