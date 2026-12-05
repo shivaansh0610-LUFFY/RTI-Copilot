@@ -351,6 +351,10 @@ without PyTorch; search queries are embedded on Cloudflare Workers AI, so it fit
 the database on **Neon**. A scheduled workflow keeps the free API awake. The step-by-step guide,
 including Google sign-in setup, is in [deploy/README.md](deploy/README.md).
 
+To run everything on one server instead (website, API and database, with HTTPS from Caddy), use
+[docker-compose.prod.yml](docker-compose.prod.yml); the Vultr guide is in
+[deploy/vultr/README.md](deploy/vultr/README.md).
+
 ## Project structure
 
 ```text

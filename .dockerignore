@@ -1,0 +1,9 @@
+# For the website image (deploy/vultr/web.Dockerfile). The API image uses backend/.dockerignore.
+.git
+.env
+.env.*
+node_modules
+dist
+backend
+demo
+docs
