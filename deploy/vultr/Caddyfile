@@ -1,0 +1,28 @@
+# One address for everything. Caddy gets and renews the HTTPS certificate by itself.
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# The API, with /api taken off: /api/cases reaches the API as /cases.
+	handle_path /api/* {
+		reverse_proxy api:8000
+	}
+
+	# The website checks /health on its own address when a request fails (src/apiFetch.ts).
+	handle /health {
+		reverse_proxy api:8000
+	}
+
+	# The website. Unknown paths get index.html, so a reload on any page still opens the app.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}

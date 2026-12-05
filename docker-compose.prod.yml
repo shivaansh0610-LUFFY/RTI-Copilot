@@ -1,0 +1,83 @@
+# The whole app on one server (Vultr): website, API and database. See deploy/vultr/README.md.
+#
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# Reads .env next to this file. Needed there: SITE_ADDRESS (the server's address, no https://),
+# POSTGRES_PASSWORD, LLM_API_KEY, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, and GOOGLE_CLIENT_ID
+# for sign-in. docker-compose.yml stays the local development setup.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # Caddy: the built website, plus the API under /api on the same address, with HTTPS from
+  # Let's Encrypt. The same address means the browser needs no CORS setup.
+  web:
+    build:
+      context: .
+      dockerfile: deploy/vultr/web.Dockerfile
+      args:
+        VITE_API_URL: https://${SITE_ADDRESS:?set SITE_ADDRESS in .env}/api
+        VITE_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    volumes:
+      # Certificates live here: keep it, or Let's Encrypt is asked again on every rebuild.
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+    restart: unless-stopped
+    logging: *logging
+
+  api:
+    build:
+      context: ./backend
+      args:
+        # Search queries are embedded on Cloudflare, as on Render: a smaller image, less memory.
+        LOCAL_EMBEDDINGS: "false"
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://rti:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/rti_copilot
+      LLM_MODEL: ${LLM_MODEL:-openai/gpt-oss-120b}
+      USE_LLM_DRAFTING: "true"
+      USE_CORPUS_CITATIONS: "true"
+      USE_PUBLIC_INFO_LOOKUP: "true"
+      CORS_ORIGINS: '["https://${SITE_ADDRESS}"]'
+    # Not published: only Caddy reaches it, inside Docker's network.
+    expose:
+      - "8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+  # Same major version and pgvector as the Neon database, so its dump restores as-is.
+  db:
+    image: pgvector/pgvector:pg18
+    environment:
+      POSTGRES_USER: rti
+      POSTGRES_DB: rti_copilot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      # PostgreSQL 18 images keep their data one level up from older versions' /data.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rti -d rti_copilot"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
