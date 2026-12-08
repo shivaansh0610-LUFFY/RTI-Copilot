@@ -170,11 +170,63 @@ _BLANK_LINE = re.compile(r"^\s*[\w .()/-]{0,40}:?\s*(\[[^\]\n]{1,60}\]|_{3,}|\.{
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _DURATION = re.compile(r"\b(last|past|previous)\s+\w+\s+(day|week|month|year)s?\b", re.IGNORECASE)
 _LOCATION_LINE = re.compile(r"^\s*location[^:\n]*:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+_CONTINUATION = re.compile(r"^(?:\s+\S|[a-z])")  # an indented or lower-case line carries on the one above
+# Words that name a record the office holds, or the right to see the work itself. A request
+# with none of them ("The pothole is dangerous and must be fixed now", or a line of nonsense)
+# asks for nothing the officer could give, however it is worded. The everyday ones count only
+# where they name a record: "copy of", "name of", "number of", but not "copy-paste", "my name
+# is", "this is a test", "I want to report a pothole" or "please register my complaint".
+_NOT_A_VERB = r"(?<!\bto\s)(?<!\bplease\s)(?<!\bkindly\s)(?<!\bi\s)(?<!\bwe\s)"
+_RECORD_WORDS = [
+    # asking for a record outright
+    r"cop(y|ies)\s+of", r"certified", _NOT_A_VERB + r"records?", r"documents?", r"details",
+    r"data\s+(of|on|regarding|about)", r"status", r"lists?\s+of",
+    # what a works office keeps ("in order to" and "this letter" are not records)
+    _NOT_A_VERB + r"reports?", r"(?<!\bin\s)orders?", r"bills?", r"invoices?", r"vouchers?", r"receipts?",
+    _NOT_A_VERB + r"registers?", r"files", r"notings?", r"note\s*sheets?", r"measurement\s+books?", r"MB",
+    r"muster\s+rolls?", r"logs?", r"log\s*books?", r"estimates?", r"sanctions?", r"approvals?", r"tenders?", r"bids?",
+    r"NIT", r"BOQ", r"DPR", r"ATR", r"agreements?", r"contracts?", r"certificates?", r"guarantees?", r"warrant(y|ies)",
+    r"payments?", r"expenditure", r"amounts?\s+(of\s+money|spent|paid|sanctioned|released|allocated|incurred)",
+    r"budgets?", r"costs?", r"funds?", r"accounts", r"figures", r"quantit(y|ies)", r"penalt(y|ies)", r"fines", r"returns",
+    r"(?<!\bthis\s)letters?", r"correspondence", r"minutes\s+of", r"circulars?", r"notifications?", r"notices?",
+    r"memos?", r"e-?mails", r"photographs?", r"drawings?", r"(?<!\bgoogle\s)maps?", r"plans", r"plan\s+of",
+    r"specifications?", r"statements?", r"entr(y|ies)",
+    # seeing the work itself (Section 2(j))
+    r"inspect\w*", r"samples", r"sample\s+of", r"quality\s+(control\s+)?tests?", r"lab(oratory)?\s+tests?", r"results",
+    r"programmes?", r"schedules?",
+    # facts a record holds
+    r"names?\s+(of|and)", r"designations?", r"dates?", r"numbers?\s+of", r"action\s+taken",
+]
+_RECORD = re.compile(r"\b(?:" + "|".join(_RECORD_WORDS) + r")\b|\bsection\s*2\s*\(\s*j\s*\)", re.IGNORECASE)
+# A line with only the applicant's own details ("Name: Asha Verma", "Date: 9.12.2026"): that
+# name or date is not a record being asked for.
+_OWN_DETAILS = re.compile(
+    r"^\s*(?:(?:full|applicant'?s?)\s+)?(?:name|date|e-?mail|(?:mobile|phone|contact)(?:\s+(?:no\.?|number))?)\b[^:\n]{0,20}:",
+    re.IGNORECASE,
+)
 
 
 def points_of(text: str) -> list[tuple[int, str]]:
     """The numbered requests in the letter: (its number, its text)."""
     return [(int(match.group(1)), match.group(2).strip()) for line in text.splitlines() if (match := _POINT.match(line))]
+
+
+def _points_with_wraps(text: str) -> list[tuple[int, str, str]]:
+    """Each numbered point as (its number, its line, its line with the lines that carry it on:
+    indented, or starting lower-case, as when a long point is wrapped)."""
+    points: list[tuple[int, str, str]] = []
+    wrapping = False
+    for line in text.splitlines():
+        if match := _POINT.match(line):
+            point = match.group(2).strip()
+            points.append((int(match.group(1)), point, point))
+            wrapping = True
+        elif wrapping and _CONTINUATION.match(line):
+            number, point, whole = points[-1]
+            points[-1] = (number, point, f"{whole} {line.strip()}")
+        else:
+            wrapping = False
+    return points
 
 
 def is_hindi(text: str) -> bool:
@@ -186,19 +238,29 @@ def has_place(text: str) -> bool:
     return bool(_PLACE_LINE.search(text) or _PLACE_NAME.search(text) or _PLACE_HINDI.search(text))
 
 
+def names_a_record(text: str) -> bool:
+    """Whether the text asks for any record at all. The applicant's own name, date, phone or
+    e-mail lines don't count."""
+    asked = "\n".join(line for line in text.splitlines() if not _OWN_DETAILS.match(line))
+    return bool(_RECORD.search(asked))
+
+
 def rule_point_issues(text: str) -> dict[int, list[str]]:
     """The excuses the fixed rules find in each numbered point (English only: the patterns are
-    English; a Hindi letter is left to the AI)."""
+    English; a Hindi letter, or a point in Hindi, is left to the AI). A point that names no
+    record at all is too vague, whatever else it says."""
     if is_hindi(text):
         return {}
     found: dict[int, list[str]] = {}
-    for number, point in points_of(text):
+    for number, point, whole in _points_with_wraps(text):
         request = InformationRequest(
             id=str(number), category="Draft", title=point[:1000], authority="", period="", quality="good"
         )
         codes = [code for code in rule_issues(request) if code in POINT_CHECK]
         if _COMPLAINT.search(point):
             codes.append("COMPLAINT_TONE")
+        if "TOO_VAGUE" not in codes and not _RECORD.search(whole) and not _DEVANAGARI.search(whole):
+            codes.append("TOO_VAGUE")
         if codes:
             found[number] = codes
     return found
@@ -220,9 +282,15 @@ def document_checks(text: str) -> dict[str, bool]:
 def _results(text: str, point_issues: dict[int, list[str]]) -> dict[str, bool]:
     passed = document_checks(text)
     failed_by_points = {POINT_CHECK[code] for codes in point_issues.values() for code in codes}
-    # Complaint words outside the numbered points count too ("You have failed to repair...").
-    if not is_hindi(text) and _COMPLAINT.search(text):
-        failed_by_points.add("ASKS_FOR_RECORDS")
+    if not is_hindi(text):
+        # Complaint words outside the numbered points count too ("You have failed to repair...").
+        if _COMPLAINT.search(text):
+            failed_by_points.add("ASKS_FOR_RECORDS")
+        # A letter that names no record anywhere asks for nothing. With no numbered points it is
+        # also its own only request; numbered points that name none are caught one by one above.
+        # The record words are English, so a letter with any Hindi in it is not judged on them.
+        if not names_a_record(text) and not _DEVANAGARI.search(text):
+            failed_by_points.update({"ASKS_FOR_RECORDS", "SPECIFIC"})
     for check_id in ("ASKS_FOR_RECORDS", "SPECIFIC", "NO_PERSONAL_INFO"):
         passed[check_id] = check_id not in failed_by_points
     return passed

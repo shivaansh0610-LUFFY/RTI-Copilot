@@ -65,7 +65,6 @@ _SIGN_OFF = re.compile(
     r"^\s*(?:(?:yours|thank|thanking|regards|sincerely|signature|applicant)\b|name\s*:|भवदीय|धन्यवाद|प्रार्थी|आवेदक|नाम\s*:)",
     re.IGNORECASE,
 )
-_CONTINUATION = re.compile(r"^(?:\s+\S|[a-z])")  # an indented or lower-case line carries on the one above
 _POINT_PREFIX = re.compile(r"^\s*\d{1,2}\s*[.)]\s+")
 
 
@@ -209,7 +208,7 @@ def _after_requests(lines: list[str]) -> int:
     points = _point_lines(lines)
     if points:
         at = points[-1] + 1
-        while at < len(lines) and lines[at].strip() and (_CONTINUATION.match(lines[at]) or _DETAIL_LINE.match(lines[at])):
+        while at < len(lines) and lines[at].strip() and (review._CONTINUATION.match(lines[at]) or _DETAIL_LINE.match(lines[at])):
             at += 1
         return at
     for index, line in enumerate(lines):
@@ -361,7 +360,7 @@ LETTER_SUMMARY = {
     "NUMBERED": "each request was put on its own numbered line.",
     "PORTAL_LIMIT": "it was shortened to fit the portal.",
     "NO_BLANKS": "the blanks were taken out.",
-    "ASKS_FOR_RECORDS": "the accusations came out, and the questions now ask for records.",
+    "ASKS_FOR_RECORDS": "it now asks for records, not explanations or complaints.",
 }
 _UNSAFE = (
     "The AI's wording didn't pass our safety checks (it has to keep every request, number and "
