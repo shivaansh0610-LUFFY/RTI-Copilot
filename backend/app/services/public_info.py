@@ -32,6 +32,7 @@ so on, every page of each.
 import logging
 import re
 from dataclasses import dataclass
+from datetime import timedelta, timezone
 
 from sqlalchemy.orm import Session
 
@@ -145,9 +146,20 @@ def _live_road_project_source(title: str) -> _PublicSourceRef | None:
     # proof the citation is real without needing a clickable deep link.
     label = project.name if len(project.name) <= 80 else project.name[:77] + "..."
     return _PublicSourceRef(
-        title=f"PWD Delhi Work Report (live), Project ID {project.project_id}: {label}",
+        title=f"PWD Delhi Work Report ({_freshness(project)}), Project ID {project.project_id}: {label}",
         url=pwd_road_projects.SOURCE_PAGE_URL,
     )
+
+
+_IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _freshness(project: pwd_road_projects.RoadProject) -> str:
+    """"live", or -- when the site was down and a stored copy answered -- when that copy was
+    taken, so the citizen knows to re-check it rather than take it as today's state."""
+    if project.as_of is None:
+        return "live"
+    return f"site unreachable; stored copy of {project.as_of.astimezone(_IST):%d %b %Y, %H:%M} IST"
 
 
 # The records a PWD project entry actually shows: who got the work, for how much, when.

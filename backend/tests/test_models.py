@@ -94,6 +94,12 @@ EXPECTED: dict[str, dict[str, tuple[type, bool]]] = {
         "data": (JSONB, False),
         "changed_at": (DateTime, False),
     },
+    "pwd_category_snapshots": {
+        "id": (Uuid, False),
+        "category_id": (Integer, False),
+        "fetched_at": (DateTime, False),
+        "projects": (JSONB, False),
+    },
 }
 
 STRING_LENGTHS = {

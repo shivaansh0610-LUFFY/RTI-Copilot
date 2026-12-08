@@ -15,7 +15,7 @@ import app.models  # noqa: F401
 from app.db import Base
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-TABLES = ["cases", "requests", "sources", "documents", "passages", "users", "login_sessions", "saved_rtis"]
+TABLES = ["cases", "requests", "sources", "documents", "passages", "users", "login_sessions", "saved_rtis", "pwd_category_snapshots"]
 
 
 @pytest.fixture

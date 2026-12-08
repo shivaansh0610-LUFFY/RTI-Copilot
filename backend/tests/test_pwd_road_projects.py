@@ -4,7 +4,9 @@ import urllib.parse
 
 import pytest
 
-from app.services import pwd_road_projects
+from datetime import UTC, datetime, timedelta
+
+from app.services import pwd_road_projects, pwd_snapshot_store
 
 
 @pytest.fixture(autouse=True)
@@ -12,6 +14,27 @@ def _fresh_cache():
     pwd_road_projects.clear_cache()
     yield
     pwd_road_projects.clear_cache()
+
+
+class FakeStore:
+    """Stands in for app.services.pwd_snapshot_store: the database copy, in a dict."""
+
+    def __init__(self):
+        self.rows: dict[int, pwd_snapshot_store.StoredCategory] = {}
+
+    def load(self, category_id):
+        return self.rows.get(category_id)
+
+    def save(self, category_id, projects, fetched_at):
+        self.rows[category_id] = pwd_snapshot_store.StoredCategory(fetched_at=fetched_at, projects=projects)
+
+
+@pytest.fixture(autouse=True)
+def store(monkeypatch) -> FakeStore:
+    fake = FakeStore()
+    monkeypatch.setattr(pwd_road_projects.pwd_snapshot_store, "load", fake.load)
+    monkeypatch.setattr(pwd_road_projects.pwd_snapshot_store, "save", fake.save)
+    return fake
 
 
 class FakeResponse:
@@ -212,6 +235,8 @@ def test_a_category_is_read_again_only_after_the_cache_expires(monkeypatch):
     assert len(feed.requests) == 1
 
     clock[0] += pwd_road_projects.CACHE_SECONDS + 1
+    later = datetime.now(UTC) + timedelta(seconds=pwd_road_projects.CACHE_SECONDS + 1)
+    monkeypatch.setattr(pwd_road_projects, "_wall_now", lambda: later)  # the stored copy has aged too
     pwd_road_projects.fetch_category_projects(2)
     assert len(feed.requests) == 2
 
@@ -354,3 +379,76 @@ def test_warm_up_never_raises_when_the_site_is_down(monkeypatch):
     monkeypatch.setattr(pwd_road_projects.urllib.request, "urlopen", down)
 
     pwd_road_projects.warm_up()  # must not raise
+
+
+# --- the database copy ---------------------------------------------------------------------------
+
+
+def test_a_complete_read_is_stored_and_a_fresh_copy_serves_the_next_start_without_the_site(monkeypatch, store):
+    feed = install(monkeypatch, FakeFeed({2: [[project_json(1)], [project_json(2)]]}))
+
+    pwd_road_projects.fetch_category_projects(2)
+    assert [row["id"] for row in store.rows[2].projects] == [1, 2]
+
+    pwd_road_projects.clear_cache()  # as after a restart
+    asked = len(feed.requests)
+    projects = pwd_road_projects.fetch_category_projects(2)
+
+    assert len(feed.requests) == asked
+    assert [p.id for p in projects] == [1, 2] and all(p.as_of is None for p in projects)
+
+
+def test_a_partial_read_is_not_stored(monkeypatch, store):
+    install(monkeypatch, FakeFeed({2: [[project_json(1)], [project_json(2)]]}, fail_pages={(2, 1)}))
+
+    pwd_road_projects.fetch_category_projects(2)
+
+    assert 2 not in store.rows
+
+
+def test_an_old_copy_is_not_used_while_the_site_answers(monkeypatch, store):
+    store.save(2, [{"id": 9, "project_id": "PWD-9", "name": "Old", "status": "", "tender_status": ""}],
+               datetime.now(UTC) - timedelta(days=2))
+    install(monkeypatch, FakeFeed({2: [[project_json(1)]]}))
+
+    projects = pwd_road_projects.fetch_category_projects(2)
+
+    assert [p.id for p in projects] == [1] and projects[0].as_of is None
+    assert [row["id"] for row in store.rows[2].projects] == [1]  # the copy was replaced
+
+
+def test_when_the_site_is_down_an_old_copy_answers_marked_with_its_date(monkeypatch, store):
+    taken = datetime.now(UTC) - timedelta(days=2)
+    store.save(2, [{"id": 9, "project_id": "PWD-9", "name": "Old", "status": "", "tender_status": ""}], taken)
+    install(monkeypatch, FakeFeed({2: [[project_json(1)]]}, fail_pages={(2, 0)}))
+
+    projects = pwd_road_projects.fetch_category_projects(2)
+
+    assert [(p.id, p.as_of) for p in projects] == [(9, taken)]
+
+
+def test_when_the_site_is_down_and_nothing_is_stored_it_still_raises(monkeypatch):
+    install(monkeypatch, FakeFeed({2: [[project_json(1)]]}, fail_pages={(2, 0)}))
+
+    with pytest.raises(pwd_road_projects.RoadProjectsFetchError):
+        pwd_road_projects.fetch_category_projects(2)
+
+
+def test_refresh_rereads_the_road_categories_even_when_they_are_cached(monkeypatch, store):
+    feed = install(monkeypatch, FakeFeed({c: [[project_json(c)]] for c in pwd_road_projects.DEFAULT_CATEGORIES}))
+    pwd_road_projects.warm_up()
+    asked = len(feed.requests)
+
+    pwd_road_projects.refresh()
+
+    assert len(feed.requests) == 2 * asked
+    assert set(store.rows) == set(pwd_road_projects.DEFAULT_CATEGORIES)
+
+
+def test_refresh_never_raises_when_the_site_is_down(monkeypatch):
+    def down(*args, **kwargs):
+        raise urllib.error.URLError("no route to host")
+
+    monkeypatch.setattr(pwd_road_projects.urllib.request, "urlopen", down)
+
+    pwd_road_projects.refresh()  # must not raise
