@@ -1089,13 +1089,21 @@ function OfficialWebSearch({ request }: { request: InformationRequest }) {
               {lead.title}
               <ExternalLink size={11} />
             </a>
-            <span className="block break-all text-xs text-muted">{new URL(lead.url).hostname}</span>
+            <span className="block break-all text-xs text-muted">{hostOf(lead.url)}</span>
             {lead.snippet && <span className="mt-0.5 block text-xs text-ink-3">{lead.snippet}</span>}
           </li>
         ))}
       </ul>
     </div>
   );
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
 }
 
 // The PWD Work Report site refuses deep links to one project, so the "Found at" link can

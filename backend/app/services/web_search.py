@@ -22,6 +22,8 @@ import hashlib
 import json
 import logging
 import re
+import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -44,6 +46,14 @@ MAX_QUERY_CHARS = 380  # Tavily's queries are meant to be short; a long request 
 SNIPPET_CHARS = 300
 CACHE_DAYS = 7  # records change (a project finishes, a list is updated): a week, not forever
 TIMEOUT_SECONDS = 15.0
+# The endpoint needs no sign-in, so this caps the credits anyone can spend: at most this many
+# fresh searches (not counting answers from the cache) in any hour, for the whole server. 30 an
+# hour is far above what demos and real citizens need, and far below a script draining the
+# month's 1,000 in an afternoon.
+MAX_SEARCHES_PER_HOUR = 30
+
+_recent_searches: list[float] = []  # time.monotonic() of each fresh search in the last hour
+_recent_lock = threading.Lock()
 
 
 class WebSearchUnavailable(Exception):
@@ -84,6 +94,7 @@ def search_official(title: str, authority: str = "") -> SearchOutcome:
     cached = _load(key)
     if cached is not None:
         return cached
+    _take_search_slot()
     leads = _search(query)
     searched_at = datetime.now(UTC)
     _save(key, query, leads, searched_at)
@@ -137,6 +148,20 @@ def _search(query: str) -> list[Lead]:
         if len(leads) == MAX_LEADS:
             break
     return leads
+
+
+def _take_search_slot() -> None:
+    now = time.monotonic()
+    with _recent_lock:
+        _recent_searches[:] = [t for t in _recent_searches if now - t < 3600]
+        if len(_recent_searches) >= MAX_SEARCHES_PER_HOUR:
+            raise WebSearchUnavailable("The web search limit has been reached. Please try again later.")
+        _recent_searches.append(now)
+
+
+def reset_search_count() -> None:
+    with _recent_lock:
+        _recent_searches.clear()
 
 
 def _query_key(query: str) -> str:

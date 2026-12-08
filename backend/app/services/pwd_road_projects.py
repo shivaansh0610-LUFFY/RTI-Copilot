@@ -390,7 +390,8 @@ def warm_up() -> None:
         logger.warning("Could not warm up the PWD projects cache", exc_info=True)
 
 
-REFRESH_SECONDS = CACHE_SECONDS - 300  # re-read a little before the copy expires
+REFRESH_SECONDS = CACHE_SECONDS - 300  # re-read a copy this old, a little before it expires
+CHECK_SECONDS = 60  # how often keep_fresh looks
 
 
 def refresh() -> None:
@@ -404,12 +405,23 @@ def refresh() -> None:
             logger.warning("Could not refresh PWD category %s", category_id, exc_info=True)
 
 
+def needs_refresh() -> bool:
+    """Whether any road category is missing from memory or older than REFRESH_SECONDS. By age,
+    not on a fixed timer: a copy loaded from the database at startup may already be 25 minutes
+    old, and would otherwise expire long before a timer started at startup came round."""
+    now = time.monotonic()
+    with _cache_lock:
+        entries = [_cache.get(category_id) for category_id in DEFAULT_CATEGORIES]
+    return any(entry is None or now - entry[0] > REFRESH_SECONDS for entry in entries)
+
+
 def keep_fresh(stop: threading.Event) -> None:
-    """warm_up() now, then refresh() every REFRESH_SECONDS until `stop` is set. Run it on a
-    daemon thread."""
+    """warm_up() now, then every CHECK_SECONDS refresh() if needs_refresh(), until `stop` is set.
+    Run it on a daemon thread."""
     warm_up()
-    while not stop.wait(REFRESH_SECONDS):
-        refresh()
+    while not stop.wait(CHECK_SECONDS):
+        if needs_refresh():
+            refresh()
 
 
 def clear_cache() -> None:

@@ -452,3 +452,26 @@ def test_refresh_never_raises_when_the_site_is_down(monkeypatch):
     monkeypatch.setattr(pwd_road_projects.urllib.request, "urlopen", down)
 
     pwd_road_projects.refresh()  # must not raise
+
+
+def test_a_refresh_is_needed_when_a_road_category_is_missing_or_old(monkeypatch):
+    clock = [10_000.0]
+    monkeypatch.setattr(pwd_road_projects.time, "monotonic", lambda: clock[0])
+    assert pwd_road_projects.needs_refresh() is True  # nothing read yet
+
+    for category_id in pwd_road_projects.DEFAULT_CATEGORIES:
+        pwd_road_projects._cache_put(category_id, [])
+    assert pwd_road_projects.needs_refresh() is False
+
+    clock[0] += pwd_road_projects.REFRESH_SECONDS + 1
+    assert pwd_road_projects.needs_refresh() is True
+
+
+def test_a_copy_loaded_old_from_the_database_is_refreshed_before_it_expires(monkeypatch, store):
+    old = datetime.now(UTC) - timedelta(seconds=pwd_road_projects.REFRESH_SECONDS + 60)
+    for category_id in pwd_road_projects.DEFAULT_CATEGORIES:
+        store.save(category_id, [{"id": 1, "project_id": "PWD-1", "name": "A"}], old)
+
+    pwd_road_projects.fetch_projects_for("road")  # loads the stored copies, still under 30 min old
+
+    assert pwd_road_projects.needs_refresh() is True

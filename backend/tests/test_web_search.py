@@ -43,6 +43,13 @@ def result(url, title="A page", content="Some text"):
     return {"url": url, "title": title, "content": content, "score": 0.5}
 
 
+@pytest.fixture(autouse=True)
+def _no_searches_counted_yet():
+    web_search.reset_search_count()
+    yield
+    web_search.reset_search_count()
+
+
 @pytest.fixture
 def tavily(monkeypatch, db_engine):
     monkeypatch.setattr(get_settings(), "tavily_api_key", "tvly-test")
@@ -150,3 +157,31 @@ def test_the_endpoint_answers_503_with_the_reason_when_search_is_not_set_up(clie
 
     assert response.status_code == 503
     assert "not set up" in response.json()["detail"]
+
+
+def test_fresh_searches_are_capped_per_hour_but_cached_answers_are_not(tavily, monkeypatch):
+    monkeypatch.setattr(web_search, "MAX_SEARCHES_PER_HOUR", 2)
+    tavily.results = [result("https://delhi.nic.in/rti")]
+    web_search.search_official("first request")
+    web_search.search_official("second request")
+
+    with pytest.raises(web_search.WebSearchUnavailable, match="limit"):
+        web_search.search_official("third request")
+    assert web_search.search_official("first request").from_cache is True  # still answers
+    assert len(tavily.bodies) == 2
+
+
+def test_the_cap_frees_up_after_an_hour(tavily, monkeypatch):
+    monkeypatch.setattr(web_search, "MAX_SEARCHES_PER_HOUR", 1)
+    clock = [1000.0]
+    monkeypatch.setattr(web_search.time, "monotonic", lambda: clock[0])
+    web_search.search_official("first request")
+
+    clock[0] += 3601
+    assert web_search.search_official("second request").from_cache is False
+
+
+def test_a_request_title_up_to_a_requests_own_limit_can_be_searched(client, tavily):
+    response = client.post("/web-search", json={"title": "x " * 450})
+
+    assert response.status_code == 200

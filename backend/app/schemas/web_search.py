@@ -6,7 +6,7 @@ from app.schemas.base import ApiModel
 
 
 class WebSearchBody(ApiModel):
-    title: str = Field(min_length=3, max_length=500)
+    title: str = Field(min_length=3, max_length=1000)  # as InformationRequest.title
     authority: str = Field(default="", max_length=200)
 
 
