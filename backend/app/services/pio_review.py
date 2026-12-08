@@ -179,10 +179,10 @@ _CONTINUATION = re.compile(r"^(?:\s+\S|[a-z])")  # an indented or lower-case lin
 _NOT_A_VERB = r"(?<!\bto\s)(?<!\bplease\s)(?<!\bkindly\s)(?<!\bi\s)(?<!\bwe\s)"
 _RECORD_WORDS = [
     # asking for a record outright
-    r"cop(y|ies)\s+of", r"certified", _NOT_A_VERB + r"records?", r"documents?", r"details",
-    r"data\s+(of|on|regarding|about)", r"status", r"lists?\s+of",
-    # what a works office keeps ("in order to" and "this letter" are not records)
-    _NOT_A_VERB + r"reports?", r"(?<!\bin\s)orders?", r"bills?", r"invoices?", r"vouchers?", r"receipts?",
+    r"cop(y|ies)\s+of", _NOT_A_VERB + r"records?", r"documents?", r"details\s+(of|regarding|about|on|for)",
+    r"data\s+(of|on|regarding|about)", r"lists?\s+of",
+    # what a works office keeps ("in order to", "please order the repair" and "this letter" are not records)
+    _NOT_A_VERB + r"reports?", _NOT_A_VERB + r"(?<!\bin\s)orders?", r"bills?", r"invoices?", r"vouchers?", r"receipts?",
     _NOT_A_VERB + r"registers?", r"files", r"notings?", r"note\s*sheets?", r"measurement\s+books?", r"MB",
     r"muster\s+rolls?", r"logs?", r"log\s*books?", r"estimates?", r"sanctions?", r"approvals?", r"tenders?", r"bids?",
     r"NIT", r"BOQ", r"DPR", r"ATR", r"agreements?", r"contracts?", r"certificates?", r"guarantees?", r"warrant(y|ies)",
@@ -191,17 +191,18 @@ _RECORD_WORDS = [
     r"(?<!\bthis\s)letters?", r"correspondence", r"minutes\s+of", r"circulars?", r"notifications?", r"notices?",
     r"memos?", r"e-?mails", r"photographs?", r"drawings?", r"(?<!\bgoogle\s)maps?", r"plans", r"plan\s+of",
     r"specifications?", r"statements?", r"entr(y|ies)",
-    # seeing the work itself (Section 2(j))
-    r"inspect\w*", r"samples", r"sample\s+of", r"quality\s+(control\s+)?tests?", r"lab(oratory)?\s+tests?", r"results",
+    # seeing the work itself (Section 2(j)): "to inspect", not "please inspect and repair"
+    r"inspections?", r"(?<=\bto\s)inspect", r"samples", r"sample\s+of", r"quality\s+(control\s+)?tests?", r"lab(oratory)?\s+tests?", r"results",
     r"programmes?", r"schedules?",
     # facts a record holds
     r"names?\s+(of|and)", r"designations?", r"dates?", r"numbers?\s+of", r"action\s+taken",
 ]
 _RECORD = re.compile(r"\b(?:" + "|".join(_RECORD_WORDS) + r")\b|\bsection\s*2\s*\(\s*j\s*\)", re.IGNORECASE)
 # A line with only the applicant's own details ("Name: Asha Verma", "Date: 9.12.2026"): that
-# name or date is not a record being asked for.
+# name or date is not a record being asked for. "Name of the contractor:" is one.
 _OWN_DETAILS = re.compile(
-    r"^\s*(?:(?:full|applicant'?s?)\s+)?(?:name|date|e-?mail|(?:mobile|phone|contact)(?:\s+(?:no\.?|number))?)\b[^:\n]{0,20}:",
+    r"^\s*(?:(?:full|applicant'?s?)\s+)?(?:name|date|e-?mail|(?:mobile|phone|contact)(?:\s+(?:no\.?|number))?)"
+    r"(?:\s+(?:of\s+(?:the\s+)?(?:applicant|application|birth)|id|address))?\s*:",
     re.IGNORECASE,
 )
 
@@ -213,7 +214,8 @@ def points_of(text: str) -> list[tuple[int, str]]:
 
 def _points_with_wraps(text: str) -> list[tuple[int, str, str]]:
     """Each numbered point as (its number, its line, its line with the lines that carry it on:
-    indented, or starting lower-case, as when a long point is wrapped)."""
+    indented, or starting lower-case, as when a long point is wrapped; never the applicant's
+    own "Date:" or "Name:" line)."""
     points: list[tuple[int, str, str]] = []
     wrapping = False
     for line in text.splitlines():
@@ -221,7 +223,7 @@ def _points_with_wraps(text: str) -> list[tuple[int, str, str]]:
             point = match.group(2).strip()
             points.append((int(match.group(1)), point, point))
             wrapping = True
-        elif wrapping and _CONTINUATION.match(line):
+        elif wrapping and _CONTINUATION.match(line) and not _OWN_DETAILS.match(line):
             number, point, whole = points[-1]
             points[-1] = (number, point, f"{whole} {line.strip()}")
         else:
@@ -288,8 +290,9 @@ def _results(text: str, point_issues: dict[int, list[str]]) -> dict[str, bool]:
             failed_by_points.add("ASKS_FOR_RECORDS")
         # A letter that names no record anywhere asks for nothing. With no numbered points it is
         # also its own only request; numbered points that name none are caught one by one above.
-        # The record words are English, so a letter with any Hindi in it is not judged on them.
-        if not names_a_record(text) and not _DEVANAGARI.search(text):
+        # The record words are English, so a request in Hindi is not judged on them.
+        requests = [whole for _, _, whole in _points_with_wraps(text)] or [text]
+        if not names_a_record(text) and not any(_DEVANAGARI.search(request) for request in requests):
             failed_by_points.update({"ASKS_FOR_RECORDS", "SPECIFIC"})
     for check_id in ("ASKS_FOR_RECORDS", "SPECIFIC", "NO_PERSONAL_INFO"):
         passed[check_id] = check_id not in failed_by_points

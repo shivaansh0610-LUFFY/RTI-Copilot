@@ -123,8 +123,14 @@ def test_nonsense_passes_only_the_checks_it_cannot_fail():
         "1. Through this letter I request you to repair the road near Lajpat Nagar quickly.",
         "This is a test. My name is Rahul and I want to report a pothole near my house.",
         "Please register my complaint about the broken road near Lajpat Nagar.",
+        "1. Please inspect and repair the road near Lajpat Nagar at once.",
+        "1. Please order the repair of the road near Lajpat Nagar without delay.",
+        "1. What is the status of the repair work on Vikas Marg near the market?",
+        "1. Was the repair work on Vikas Marg certified by the engineer in charge?",
         # The applicant's own name and date are not records asked for.
         "Please repair the road near Lajpat Nagar.\nName: Asha Verma\nDate: 9.12.2026",
+        # Nor is a name in Hindi under an English request.
+        "1. The road near Lajpat Nagar is broken and must be repaired at once.\nआशा वर्मा",
     ],
 )
 def test_a_letter_that_names_no_record_fails_both_record_checks(text):
@@ -133,9 +139,10 @@ def test_a_letter_that_names_no_record_fails_both_record_checks(text):
     assert {"ASKS_FOR_RECORDS", "SPECIFIC"} <= set(failed(review))
 
 
-def test_a_point_that_names_no_record_is_too_vague_but_the_letter_still_asks_for_records():
+@pytest.mark.parametrize("after", ["", "\n   Date: 9.12.2026"])  # the applicant's date does not carry the point on
+def test_a_point_that_names_no_record_is_too_vague_but_the_letter_still_asks_for_records(after):
     review = pio_review.review_draft(
-        with_third_point("The road at the above location is dangerous and must be repaired at once."), use_ai=False
+        with_third_point(f"The road at the above location is dangerous and must be repaired at once.{after}"), use_ai=False
     )
     specific = next(check for check in review.checks if check.id == "SPECIFIC")
 
@@ -166,6 +173,17 @@ def test_a_letter_without_numbers_is_one_request():
     review = pio_review.review_draft(text, use_ai=False)
 
     assert "NUMBERED" in failed(review)
+    assert not {"ASKS_FOR_RECORDS", "SPECIFIC"} & set(failed(review))
+
+
+def test_a_name_or_date_asked_for_is_not_taken_for_the_applicants_own():
+    text = (
+        "Under the RTI Act, 2005, about the repair of Vikas Marg near the market:\n"
+        "Name of the contractor:\n"
+        "Date of completion:"
+    )
+    review = pio_review.review_draft(text, use_ai=False)
+
     assert not {"ASKS_FOR_RECORDS", "SPECIFIC"} & set(failed(review))
 
 
