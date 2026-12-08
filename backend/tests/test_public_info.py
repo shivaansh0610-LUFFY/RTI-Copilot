@@ -444,3 +444,24 @@ def test_a_citizen_specific_record_is_not_falsely_marked_public_on_a_real_databa
         result = public_info.check_public_info([specific_request], session=session)[0]
 
         assert result.publicly_available is False
+
+
+def test_a_match_from_a_stored_copy_says_so_and_when_it_was_taken(monkeypatch):
+    from datetime import UTC, datetime
+
+    project = RoadProject(
+        id=1,
+        project_id="PWD-2025-0023",
+        name="Resurfacing of New Rohtak Road",
+        status="ongoing",
+        tender_status="awarded",
+        as_of=datetime(2026, 12, 8, 5, 0, tzinfo=UTC),
+    )
+    monkeypatch.setattr(public_info.pwd_road_projects, "fetch_projects_for", lambda text: [project])
+
+    request = REQUEST.model_copy(update={"title": "Resurfacing of New Rohtak Road"})
+    result = public_info.check_public_info([request])[0]
+
+    assert result.publicly_available is True
+    assert "stored copy of 08 Dec 2026, 10:30 IST" in result.public_source.title
+    assert "Project ID PWD-2025-0023" in result.public_source.title

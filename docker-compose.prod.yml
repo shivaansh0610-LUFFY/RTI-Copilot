@@ -4,7 +4,7 @@
 #
 # Reads .env next to this file. Needed there: SITE_ADDRESS (the server's address, no https://),
 # POSTGRES_PASSWORD, LLM_API_KEY, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, and GOOGLE_CLIENT_ID
-# for sign-in. docker-compose.yml stays the local development setup.
+# for sign-in, TAVILY_API_KEY for the official-website search. docker-compose.yml stays the local development setup.
 x-logging: &logging
   driver: json-file
   options:

@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.routers import accounts, cases, drafting, geocode, responses, review, text_extract
+from app.routers import accounts, cases, drafting, geocode, responses, review, text_extract, web_search
 from app.services import embeddings, pwd_road_projects
 
 
@@ -21,10 +21,15 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     if settings.use_corpus_citations and settings.use_llm_drafting:
         # Loading the embedding model takes a while; do it now, off the request path.
         threading.Thread(target=embeddings.warm_up, name="embedding-warm-up", daemon=True).start()
+    stop_refreshing = threading.Event()
     if settings.use_public_info_lookup:
-        # Reading the road categories of the live PWD feed takes ~15 s; do it now too.
-        threading.Thread(target=pwd_road_projects.warm_up, name="pwd-projects-warm-up", daemon=True).start()
+        # Reading the road categories of the live PWD feed takes ~15 s: do it now, off the request
+        # path, and again before each copy expires, so no citizen waits for it.
+        threading.Thread(
+            target=pwd_road_projects.keep_fresh, args=(stop_refreshing,), name="pwd-projects-refresh", daemon=True
+        ).start()
     yield
+    stop_refreshing.set()
 
 
 app = FastAPI(title="RTI Copilot API", lifespan=lifespan)
@@ -44,6 +49,7 @@ app.include_router(geocode.router)
 app.include_router(responses.router)
 app.include_router(review.router)
 app.include_router(text_extract.router)
+app.include_router(web_search.router)
 
 
 @app.get("/health")

@@ -3,10 +3,22 @@
 that page's own scripts (assets/js/project-search-*.js, common-filters-*.js). It calls
 GET /api/projects/search, no authentication required.
 
-Nothing here is pre-ingested: every call asks the live site again (results are only kept for a
-half an hour, see CACHE_SECONDS), same spirit as app.services.live_fetch, just for a JSON endpoint
-instead of an HTML/PDF page (which is why this is a separate module -- live_fetch's extractor
-only understands HTML and PDF).
+Nothing here is pre-ingested: the data is the live site's, re-read every CACHE_SECONDS, same
+spirit as app.services.live_fetch, just for a JSON endpoint instead of an HTML/PDF page (which is
+why this is a separate module -- live_fetch's extractor only understands HTML and PDF).
+
+Where a category is read from, in order (fetch_category_projects):
+
+1. memory, if read less than CACHE_SECONDS ago;
+2. the database copy (app.services.pwd_snapshot_store), if that is that fresh -- so a restart
+   does not mean a slow re-read;
+3. the live site, whose complete reads are kept in both;
+4. if the live site cannot be read at all, the database copy however old, each project marked
+   with when it was read (RoadProject.as_of), so the citizen is told it is a stored copy and from
+   when -- never passed off as live.
+
+keep_fresh() re-reads the road categories in the background before they expire, so a citizen
+does not wait for the live read either.
 
 Reading the road categories takes about 15 seconds the first time (about 30 pages; the site
 answers at roughly two pages a second however many are asked for at once, so more workers do
@@ -43,7 +55,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+from app.services import pwd_snapshot_store
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +173,9 @@ class RoadProject:
     name: str
     status: str
     tender_status: str
+    # Set only when this came from a stored copy because the live site could not be read: when
+    # that copy was taken. None means it is as live as the feed itself.
+    as_of: datetime | None = field(default=None, compare=False)
 
     @property
     def searchable_text(self) -> str:
@@ -245,6 +263,26 @@ def fetch_category_projects(category_id: int) -> list[RoadProject]:
     if cached is not None:
         return cached
 
+    stored = pwd_snapshot_store.load(category_id)
+    if stored is not None:
+        age = (_wall_now() - stored.fetched_at).total_seconds()
+        if 0 <= age <= CACHE_SECONDS:
+            projects = _from_rows(stored.projects)
+            _cache_put(category_id, projects, age=age)
+            return projects
+
+    try:
+        return _read_live(category_id)
+    except RoadProjectsFetchError:
+        if stored is None:
+            raise
+        logger.warning("PWD feed unreachable; answering category %s from the copy of %s", category_id, stored.fetched_at)
+        return _from_rows(stored.projects, as_of=stored.fetched_at)
+
+
+def _read_live(category_id: int) -> list[RoadProject]:
+    """Every page of one category from the live site; a complete read is kept in memory and in
+    the database, a partial one in neither (the next request retries)."""
     first_page, total_pages = _fetch_page(0, category_id)
     pages = min(total_pages, MAX_PAGES)
 
@@ -264,8 +302,45 @@ def fetch_category_projects(category_id: int) -> list[RoadProject]:
             unique.setdefault(project.id, project)
     projects = list(unique.values())
     if complete:
-        _cache_put(category_id, projects)  # a partial read is not kept; the next request retries
+        _cache_put(category_id, projects)
+        pwd_snapshot_store.save(category_id, _to_rows(projects), _wall_now())
     return projects
+
+
+def _to_rows(projects: list[RoadProject]) -> list[dict[str, object]]:
+    return [
+        {
+            "id": p.id,
+            "project_id": p.project_id,
+            "name": p.name,
+            "status": p.status,
+            "tender_status": p.tender_status,
+        }
+        for p in projects
+    ]
+
+
+def _from_rows(rows: list[dict[str, object]], *, as_of: datetime | None = None) -> list[RoadProject]:
+    projects = []
+    for row in rows:
+        try:
+            projects.append(
+                RoadProject(
+                    id=int(row["id"]),  # type: ignore[call-overload]
+                    project_id=str(row["project_id"]),
+                    name=str(row["name"]),
+                    status=str(row.get("status") or ""),
+                    tender_status=str(row.get("tender_status") or ""),
+                    as_of=as_of,
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            continue  # a row this version cannot read is skipped, not fatal
+    return projects
+
+
+def _wall_now() -> datetime:
+    return datetime.now(UTC)
 
 
 def fetch_projects_for(text: str) -> list[RoadProject]:
@@ -300,9 +375,10 @@ def _cache_get(category_id: int) -> list[RoadProject] | None:
     return entry[1]
 
 
-def _cache_put(category_id: int, projects: list[RoadProject]) -> None:
+def _cache_put(category_id: int, projects: list[RoadProject], *, age: float = 0.0) -> None:
+    """`age`: how long ago these were read (a database copy is not new just because it was loaded)."""
     with _cache_lock:
-        _cache[category_id] = (time.monotonic(), projects)
+        _cache[category_id] = (time.monotonic() - age, projects)
 
 
 def warm_up() -> None:
@@ -312,6 +388,40 @@ def warm_up() -> None:
         fetch_projects_for("")
     except Exception:
         logger.warning("Could not warm up the PWD projects cache", exc_info=True)
+
+
+REFRESH_SECONDS = CACHE_SECONDS - 300  # re-read a copy this old, a little before it expires
+CHECK_SECONDS = 60  # how often keep_fresh looks
+
+
+def refresh() -> None:
+    """Re-reads the default (road) categories from the live site now, whatever is cached, so a
+    citizen never waits for an expired one. Never raises: a category that cannot be read keeps
+    its last copy until the next try."""
+    for category_id in DEFAULT_CATEGORIES:
+        try:
+            _read_live(category_id)
+        except Exception:
+            logger.warning("Could not refresh PWD category %s", category_id, exc_info=True)
+
+
+def needs_refresh() -> bool:
+    """Whether any road category is missing from memory or older than REFRESH_SECONDS. By age,
+    not on a fixed timer: a copy loaded from the database at startup may already be 25 minutes
+    old, and would otherwise expire long before a timer started at startup came round."""
+    now = time.monotonic()
+    with _cache_lock:
+        entries = [_cache.get(category_id) for category_id in DEFAULT_CATEGORIES]
+    return any(entry is None or now - entry[0] > REFRESH_SECONDS for entry in entries)
+
+
+def keep_fresh(stop: threading.Event) -> None:
+    """warm_up() now, then every CHECK_SECONDS refresh() if needs_refresh(), until `stop` is set.
+    Run it on a daemon thread."""
+    warm_up()
+    while not stop.wait(CHECK_SECONDS):
+        if needs_refresh():
+            refresh()
 
 
 def clear_cache() -> None:
