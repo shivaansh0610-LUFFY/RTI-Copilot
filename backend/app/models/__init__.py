@@ -7,5 +7,6 @@ from app.models.passages import Passage
 from app.models.pwd_snapshots import PwdCategorySnapshot
 from app.models.requests import CaseRequest
 from app.models.sources import Source
+from app.models.web_searches import WebSearchCache
 
-__all__ = ["Case", "CaseRequest", "Document", "LoginSession", "Passage", "PwdCategorySnapshot", "SavedRti", "Source", "User"]
+__all__ = ["Case", "CaseRequest", "Document", "LoginSession", "Passage", "PwdCategorySnapshot", "SavedRti", "Source", "User", "WebSearchCache"]

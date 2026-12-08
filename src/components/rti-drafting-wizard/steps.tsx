@@ -12,6 +12,7 @@ import {
   Plus,
   Printer,
   RefreshCw,
+  Search,
   WandSparkles,
   X,
 } from "lucide-react";
@@ -28,9 +29,11 @@ import type {
   DraftReview,
   InformationRequest,
   PreflightResult,
+  WebSearchResult,
 } from "../../types";
 import { PaperCard, Sheet, Stamp } from "../layout/Paper";
 import { MULTI_SELECT_SEPARATOR } from "./constants";
+import { CAN_SEARCH_WEB, searchOfficialWebsites } from "./mocks";
 import { INSPECTION_IDS, type InspectionKind } from "./inspection";
 import type { IssueLocation } from "./location";
 import { PhotoLocation } from "./PhotoLocation";
@@ -491,6 +494,7 @@ export function PublicInfoStep({
                 </p>
               </div>
             )}
+            {!request.publiclyAvailable && CAN_SEARCH_WEB && <OfficialWebSearch request={request} />}
           </RequestCard>
         ))}
       </div>
@@ -1011,6 +1015,86 @@ function EnclosurePhoto({ photo }: { photo: File }) {
       alt="An enclosed photo of the issue"
       className="h-16 w-16 rounded-md border border-edge object-cover"
     />
+  );
+}
+
+// For a request nothing above found: search gov.in / nic.in sites on demand (never
+// automatically -- each search spends one of a limited number). What comes back are leads to
+// open and check, not a verdict, so the request stays exactly as it is either way.
+function OfficialWebSearch({ request }: { request: InformationRequest }) {
+  const [state, setState] = useState<
+    { kind: "idle" } | { kind: "searching" } | { kind: "done"; result: WebSearchResult } | { kind: "error"; message: string }
+  >({ kind: "idle" });
+
+  const search = () => {
+    setState({ kind: "searching" });
+    searchOfficialWebsites(request)
+      .then((result) => setState({ kind: "done", result }))
+      .catch((error: unknown) =>
+        setState({ kind: "error", message: error instanceof Error ? error.message : "The search did not work." }),
+      );
+  };
+
+  if (state.kind === "idle" || state.kind === "searching") {
+    return (
+      <button
+        type="button"
+        onClick={search}
+        disabled={state.kind === "searching"}
+        className="mt-3 inline-flex items-center gap-1.5 text-[13px] font-medium text-ink-blue underline underline-offset-2 disabled:no-underline disabled:opacity-70"
+      >
+        {state.kind === "searching" ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />}
+        {state.kind === "searching" ? "Searching official websites..." : "Search official websites for this"}
+      </button>
+    );
+  }
+
+  if (state.kind === "error") {
+    return (
+      <p className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-[#7a4508]">
+        {state.message}
+        <button type="button" onClick={search} className="font-medium text-ink-blue underline underline-offset-2">
+          Try again
+        </button>
+      </p>
+    );
+  }
+
+  const { leads, searchedAt } = state.result;
+  const when = new Date(searchedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  if (leads.length === 0) {
+    return (
+      <p className="mt-3 text-[13px] text-ink-3">
+        No pages on official (gov.in / nic.in) websites matched this (searched {when}). Keep it in
+        your RTI.
+      </p>
+    );
+  }
+  return (
+    <div className="mt-3 rounded-md border border-rule bg-paper p-3 text-[13px] text-ink-2">
+      <p className="font-medium">Possible sources on official websites (searched {when})</p>
+      <p className="mt-0.5 text-xs text-muted">
+        Not checked by us: open each one and see if it really has what you asked for. Your request
+        stays in your RTI either way.
+      </p>
+      <ul className="mt-2 flex flex-col gap-2">
+        {leads.map((lead) => (
+          <li key={lead.url}>
+            <a
+              href={lead.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-medium text-ink-blue underline underline-offset-2"
+            >
+              {lead.title}
+              <ExternalLink size={11} />
+            </a>
+            <span className="block break-all text-xs text-muted">{new URL(lead.url).hostname}</span>
+            {lead.snippet && <span className="mt-0.5 block text-xs text-ink-3">{lead.snippet}</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

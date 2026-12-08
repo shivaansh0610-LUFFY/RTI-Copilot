@@ -100,6 +100,13 @@ EXPECTED: dict[str, dict[str, tuple[type, bool]]] = {
         "fetched_at": (DateTime, False),
         "projects": (JSONB, False),
     },
+    "web_search_cache": {
+        "id": (Uuid, False),
+        "query_key": (String, False),
+        "query": (Text, False),
+        "searched_at": (DateTime, False),
+        "leads": (JSONB, False),
+    },
 }
 
 STRING_LENGTHS = {
@@ -114,6 +121,7 @@ STRING_LENGTHS = {
     ("sources", "authority_level"): 20,
     ("sources", "checksum"): 64,
     ("documents", "kind"): 20,
+    ("web_search_cache", "query_key"): 64,
 }
 
 

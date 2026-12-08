@@ -58,6 +58,8 @@ def deterministic_settings(monkeypatch):
     monkeypatch.setattr(settings, "cloudflare_account_id", "")
     monkeypatch.setattr(settings, "cloudflare_api_token", "")
     monkeypatch.setattr(settings, "google_client_id", "")
+    # A developer's own Tavily key must not spend real search credits from the tests.
+    monkeypatch.setattr(settings, "tavily_api_key", "")
 
 
 @pytest.fixture

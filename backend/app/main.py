@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.routers import accounts, cases, drafting, geocode, responses, review, text_extract
+from app.routers import accounts, cases, drafting, geocode, responses, review, text_extract, web_search
 from app.services import embeddings, pwd_road_projects
 
 
@@ -49,6 +49,7 @@ app.include_router(geocode.router)
 app.include_router(responses.router)
 app.include_router(review.router)
 app.include_router(text_extract.router)
+app.include_router(web_search.router)
 
 
 @app.get("/health")

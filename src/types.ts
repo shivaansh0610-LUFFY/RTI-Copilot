@@ -25,6 +25,20 @@ export interface PublicSource {
   url: string;
 }
 
+// A page on a gov.in / nic.in site that may hold the record (POST /web-search). Only a lead:
+// nobody has checked the page, so it never marks a request public.
+export interface WebLead {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+export interface WebSearchResult {
+  leads: WebLead[];
+  searchedAt: string;
+  fromCache: boolean;
+}
+
 export interface ClarifyQuestion {
   key: string;
   question: string;

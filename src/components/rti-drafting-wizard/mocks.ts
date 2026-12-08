@@ -4,6 +4,7 @@ import type {
   DraftResult,
   InformationRequest,
   PreflightResult,
+  WebSearchResult,
 } from "../../types";
 import { MULTI_SELECT_SEPARATOR, PERIOD_OPTIONS, RECORD_TYPES_KEY } from "./constants";
 import { checkLocally } from "./preflight";
@@ -218,6 +219,29 @@ export async function checkPublicInfo(
         }
       : request,
   );
+}
+
+// Searching official websites needs the backend (it holds the search key); without one the
+// button is not shown at all.
+export const CAN_SEARCH_WEB = Boolean(API_URL);
+
+// POST /web-search: pages on gov.in / nic.in sites that may hold this request's record. The
+// server's reason is passed on when it cannot search (not set up, limit reached).
+export async function searchOfficialWebsites(request: InformationRequest): Promise<WebSearchResult> {
+  if (!API_URL) throw new Error("Searching official websites needs the app's server.");
+  const response = await apiFetch(`${API_URL}/web-search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title: request.title, authority: request.authority }),
+  });
+  if (!response.ok) {
+    const detail = await response
+      .json()
+      .then((body: { detail?: unknown }) => (typeof body.detail === "string" ? body.detail : ""))
+      .catch(() => "");
+    throw new Error(detail || "The search did not work. Please try again.");
+  }
+  return response.json();
 }
 
 // POST /cases/:id/preflight: the officer check. Without a backend, the same fixed rules run here.
