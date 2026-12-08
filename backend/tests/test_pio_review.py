@@ -60,7 +60,9 @@ def test_point_problems_say_which_point_and_what_the_officer_could_reply():
 
     assert [point for point, _ in notes["ASKS_FOR_RECORDS"]] == [1, 2]
     assert "not answers to 'why' questions" in notes["ASKS_FOR_RECORDS"][0][1]
-    assert [point for point, _ in notes["SPECIFIC"]] == [2, 3]
+    # Point 1 is a "why" question: it names no record either.
+    assert [point for point, _ in notes["SPECIFIC"]] == [1, 2, 3]
+    assert "does not make clear which records" in notes["SPECIFIC"][0][1]
     assert [point for point, _ in notes["NO_PERSONAL_INFO"]] == [4]
 
 
@@ -94,6 +96,111 @@ def test_each_check(text, check, passes):
     review = pio_review.review_draft(text, use_ai=False)
 
     assert {c.id: c.passed for c in review.checks}[check] is passes
+
+
+# --- a request has to name a record ------------------------------------------------------------
+
+THIRD_POINT = "3. Certified copy of the quality control inspection report for the repair work at the above location."
+
+
+def with_third_point(point: str) -> str:
+    return GOOD.replace(THIRD_POINT, f"3. {point}")
+
+
+def test_nonsense_passes_only_the_checks_it_cannot_fail():
+    review = pio_review.review_draft("hjkhj kjhkjh uyiuyi nbmnb tyutyu", use_ai=False)
+
+    assert [check.id for check in review.checks if check.passed] == ["PORTAL_LIMIT", "NO_BLANKS", "NO_PERSONAL_INFO"]
+    assert (review.score, review.verdict) == (3, "weak")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "1. hjkhj kjhkjh uyiuyi nbmnb tyutyu qwerty",
+        "1. The pothole on Ring Road is very dangerous and must be fixed now.",
+        "1. Please repair the road near Lajpat Nagar in order to stop the accidents there.",
+        "1. Through this letter I request you to repair the road near Lajpat Nagar quickly.",
+        "This is a test. My name is Rahul and I want to report a pothole near my house.",
+        "Please register my complaint about the broken road near Lajpat Nagar.",
+        # The applicant's own name and date are not records asked for.
+        "Please repair the road near Lajpat Nagar.\nName: Asha Verma\nDate: 9.12.2026",
+    ],
+)
+def test_a_letter_that_names_no_record_fails_both_record_checks(text):
+    review = pio_review.review_draft(text, use_ai=False)
+
+    assert {"ASKS_FOR_RECORDS", "SPECIFIC"} <= set(failed(review))
+
+
+def test_a_point_that_names_no_record_is_too_vague_but_the_letter_still_asks_for_records():
+    review = pio_review.review_draft(
+        with_third_point("The road at the above location is dangerous and must be repaired at once."), use_ai=False
+    )
+    specific = next(check for check in review.checks if check.id == "SPECIFIC")
+
+    assert failed(review) == ["SPECIFIC"]
+    assert [(note.point, note.officer_says) for note in specific.notes] == [
+        (3, "The request does not make clear which records are sought.")
+    ]
+
+
+def test_records_named_before_the_points_count_for_the_letter_but_each_point_must_name_one():
+    text = (
+        "Please give me copies of the following records:\n"
+        "1. The road near Lajpat Nagar metro station that was dug up.\n"
+        "2. The repairs done on that road after the monsoon this year."
+    )
+    review = pio_review.review_draft(text, use_ai=False)
+    specific = next(check for check in review.checks if check.id == "SPECIFIC")
+
+    assert "ASKS_FOR_RECORDS" not in failed(review)
+    assert [note.point for note in specific.notes] == [1, 2]
+
+
+def test_a_letter_without_numbers_is_one_request():
+    text = (
+        "Under the RTI Act, 2005, please give me a certified copy of the work order for the repair of "
+        "Vikas Marg, and the Measurement Book entries for it."
+    )
+    review = pio_review.review_draft(text, use_ai=False)
+
+    assert "NUMBERED" in failed(review)
+    assert not {"ASKS_FOR_RECORDS", "SPECIFIC"} & set(failed(review))
+
+
+def test_a_wrapped_point_is_read_with_the_lines_that_carry_it_on():
+    text = GOOD.replace(
+        "2. Copies of the entries in the Measurement Book for the repair work at the above location.",
+        "2. For the repair work at the above location, as it was carried out,\n   the entries in the Measurement Book.",
+    )
+
+    assert pio_review.review_draft(text, use_ai=False).score == 10
+
+
+@pytest.mark.parametrize(
+    "point",
+    [
+        "Permission to inspect the work done at the above location under Section 2(j) of the Act.",
+        "The date on which the repair work at the above location was completed.",
+        "The total amount spent on the repair of the road at the above location.",
+        "Name and designation of the officer who approved the completion of the work.",
+        "Number of complaints received about the road at the above location.",
+        "Action taken on the complaints received about the road at the above location.",
+        "Certified samples of the bitumen used for the road at the above location.",
+        "Muster roll of the labour engaged on the repair work at the above location.",
+        "Maintenance log of the road at the above location.",
+    ],
+)
+def test_requests_that_name_a_record_in_other_words_pass(point):
+    assert pio_review.review_draft(with_third_point(point), use_ai=False).score == 10
+
+
+def test_a_point_in_hindi_in_an_english_letter_is_not_judged_on_english_words():
+    text = with_third_point("पिछले एक वर्ष में सड़क की मरम्मत के कार्य आदेश की प्रमाणित प्रति।")
+
+    assert not pio_review.is_hindi(text)
+    assert pio_review.review_draft(text, use_ai=False).score == 10
 
 
 def test_a_hindi_application_is_checked_on_its_own_words():

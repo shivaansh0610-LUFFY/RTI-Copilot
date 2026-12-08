@@ -124,7 +124,7 @@ def test_a_blank_inside_a_request_needs_the_ai():
 
 def test_after_a_fix_the_ai_fixes_are_still_on_offer():
     kinds = {check.id: check.fix_kind for check in fix(LETTER, "TRANSFER").review.checks if not check.passed}
-    assert kinds == {"PERIOD": "detail", "ASKS_FOR_RECORDS": "ai"}
+    assert kinds == {"PERIOD": "detail", "ASKS_FOR_RECORDS": "ai", "SPECIFIC": "ai"}  # point 1 names no record
 
     without_ai = fix(LETTER, "TRANSFER", use_ai=False).review
     assert {check.id: check.fix_kind for check in without_ai.checks if not check.passed}["ASKS_FOR_RECORDS"] is None
@@ -200,6 +200,18 @@ def test_the_ai_rewords_only_the_point_the_check_failed_on(monkeypatch):
     assert "ASKS_FOR_RECORDS" not in failed(applied.review)
     assert applied.review.ai_used is False  # checked again on the fixed rules only
     assert "point 1: Why has the road" in calls[0]
+
+
+def test_a_point_that_names_no_record_is_reworded_to_ask_for_one(monkeypatch):
+    demand = "The road outside my house is dangerous and must be repaired at once."
+    text = LETTER.replace("Why has the road outside my house not been repaired?", demand)
+    calls = fake_model(monkeypatch, {"points": [{"number": 1, "text": REWORDED}]})
+
+    applied = fix(text, "SPECIFIC")
+
+    assert applied.text == text.replace(demand, REWORDED)
+    assert "SPECIFIC" not in failed(applied.review)
+    assert "does not make clear which records" in calls[0]
 
 
 def test_a_point_given_back_with_its_number_is_not_numbered_twice(monkeypatch):
