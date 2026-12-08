@@ -50,11 +50,12 @@ export default function ResponseAnalysisWizard({
   onAnalysed?: (caseId: string, requests: InformationRequest[], reply: SavedReply) => void;
   onAppealDrafted?: (caseId: string, appealText: string) => void;
 }) {
-  // A saved reply to an RTI not drafted here is `filedCase` only to be opened again.
-  const draftedCaseId = savedReply?.direct ? undefined : filedCase?.caseId;
-  // Someone who drafted here can still analyse a reply to a different RTI.
-  const [otherRti, setOtherRti] = useState(false);
-  const fromDraft = canAnalyseForReal(draftedCaseId) && !otherRti;
+  // Drafting and analysing a reply are separate: a new analysis always asks for both the reply
+  // and the application it answers (uploaded, pasted, or picked from My RTIs), even straight
+  // after drafting here. Only an older analysis saved against a drafted case is reopened on
+  // that case's requests.
+  const draftedCaseId = savedReply && !savedReply.direct ? filedCase?.caseId : undefined;
+  const fromDraft = canAnalyseForReal(draftedCaseId);
   // A reply to an RTI not drafted here: analysed for real too, on a case of its own, against
   // the questions the citizen pastes or else the points read from the reply.
   const direct = !fromDraft && canAnalyseWithoutDraft();
@@ -137,14 +138,6 @@ export default function ResponseAnalysisWizard({
   // saved yet) the same case is used again, so a retry leaves no empty case behind.
   function startAgain() {
     if (ingestResult) setDirectCaseId(undefined);
-    setIngestResult(null);
-    setAppealText("");
-    setProcessingError("");
-  }
-
-  function analyseOtherRti() {
-    setOtherRti(true);
-    setDirectCaseId(undefined);
     setIngestResult(null);
     setAppealText("");
     setProcessingError("");
@@ -250,19 +243,6 @@ export default function ResponseAnalysisWizard({
             a real reply against your own requests.
           </p>
         </div>
-      )}
-
-      {step === "upload" && canAnalyseWithoutDraft() && canAnalyseForReal(draftedCaseId) && (
-        <p className="max-w-3xl text-[14.5px] text-ink-3">
-          {otherRti ? "Analysing a reply to an RTI drafted elsewhere. " : "This checks the reply against the RTI you just drafted. "}
-          <button
-            type="button"
-            onClick={otherRti ? () => { setOtherRti(false); setIngestResult(null); setProcessingError(""); } : analyseOtherRti}
-            className="font-semibold text-ink-blue underline underline-offset-2"
-          >
-            {otherRti ? "Use the RTI I drafted instead" : "The reply is for a different RTI"}
-          </button>
-        </p>
       )}
 
       <StepProgress steps={ANALYSIS_STEPS} currentId={step} />

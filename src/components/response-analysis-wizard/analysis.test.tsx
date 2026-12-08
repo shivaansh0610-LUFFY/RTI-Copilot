@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { FiledCase, ResponseAnalysis } from "../../types";
 import ResponseAnalysisWizard from "./index";
-import { analyseResponse, canAnalyseWithoutDraft, draftAppeal } from "./mocks";
+import { analyseResponse, canAnalyseWithoutDraft, draftAppeal, startReplyCase } from "./mocks";
 
 vi.mock("./mocks", async (original) => ({
   ...(await original<typeof import("./mocks")>()),
@@ -11,6 +11,7 @@ vi.mock("./mocks", async (original) => ({
   canAnalyseWithoutDraft: vi.fn(() => false),
   analyseResponse: vi.fn(),
   draftAppeal: vi.fn(),
+  startReplyCase: vi.fn(),
 }));
 
 const FILED: FiledCase = {
@@ -51,11 +52,22 @@ const ANALYSIS: ResponseAnalysis = {
   ],
 };
 
+// What the server returns for a reply checked against pasted or uploaded questions: the
+// requests it made of them come back with the findings.
+const DIRECT_ANALYSIS: ResponseAnalysis = { ...ANALYSIS, requests: FILED.requests, authority: "PWD" };
+const QUESTIONS = "1. Copy of the work order for Ring Road\n2. Copies of the Measurement Book entries for Ring Road";
+
 beforeEach(() => {
   vi.mocked(analyseResponse).mockReset();
   vi.mocked(draftAppeal).mockReset();
+  vi.mocked(startReplyCase).mockReset().mockResolvedValue("reply-case");
   vi.mocked(canAnalyseWithoutDraft).mockReturnValue(false);
 });
+
+// The application the reply answers: required, even straight after drafting here.
+function giveQuestions() {
+  fireEvent.change(document.getElementById("reply-questions") as HTMLTextAreaElement, { target: { value: QUESTIONS } });
+}
 
 function upload() {
   const input = document.getElementById("response-file") as HTMLInputElement;
@@ -67,15 +79,23 @@ function next() {
   fireEvent.click(screen.getByRole("button", { name: /continue/i }));
 }
 
-test("analyses the real reply against the drafted case's own requests", async () => {
-  vi.mocked(analyseResponse).mockResolvedValue(ANALYSIS);
+test("after drafting here, the reply is still checked against the application supplied with it", async () => {
+  vi.mocked(canAnalyseWithoutDraft).mockReturnValue(true);
+  vi.mocked(analyseResponse).mockResolvedValue(DIRECT_ANALYSIS);
   vi.mocked(draftAppeal).mockResolvedValue("To, The First Appellate Authority ... [registration number]");
   render(<ResponseAnalysisWizard filedCase={FILED} onFileFollowUp={() => {}} />);
 
   expect(screen.queryByText(/Sample data/)).toBeNull();
+  // Both are asked for: the application box and its upload button are there.
+  expect(document.getElementById("original-application-file")).toBeTruthy();
+  expect(document.getElementById("reply-questions")).toBeTruthy();
+  giveQuestions();
   upload();
   await screen.findByText(/Response processed/);
-  expect(vi.mocked(analyseResponse).mock.calls[0][0]).toBe("case-1");
+  // A case of its own, not the drafted one, with the questions given.
+  expect(vi.mocked(startReplyCase)).toHaveBeenCalledWith(QUESTIONS);
+  expect(vi.mocked(analyseResponse).mock.calls[0][0]).toBe("reply-case");
+  expect(vi.mocked(analyseResponse).mock.calls[0][2]).toBe(QUESTIONS);
 
   next(); // align: the passage each finding cites
   expect(screen.getByText(/Deposit Rs. 46/)).toBeTruthy();
@@ -85,7 +105,8 @@ test("analyses the real reply against the drafted case's own requests", async ()
 
   fireEvent.click(screen.getByRole("button", { name: /draft first appeal \(1\)/i }));
   await screen.findByText(/First Appellate Authority \.\.\./);
-  expect(vi.mocked(draftAppeal)).toHaveBeenCalledWith("case-1", [
+  expect(vi.mocked(draftAppeal).mock.calls[0][0]).toBe("reply-case");
+  expect(vi.mocked(draftAppeal).mock.calls[0][1]).toEqual([
     {
       requestId: "RQ-001",
       title: "Copy of the work order for Ring Road",
@@ -96,9 +117,11 @@ test("analyses the real reply against the drafted case's own requests", async ()
 });
 
 test("shows the server's reason when the reply cannot be read", async () => {
+  vi.mocked(canAnalyseWithoutDraft).mockReturnValue(true);
   vi.mocked(analyseResponse).mockRejectedValue(new Error("No text was found in this file. It may be a scanned paper reply."));
   render(<ResponseAnalysisWizard filedCase={FILED} onFileFollowUp={() => {}} />);
 
+  giveQuestions();
   upload();
 
   expect(await screen.findByText(/may be a scanned paper reply/)).toBeTruthy();
@@ -113,8 +136,10 @@ test("without a drafted case it says it is showing sample data", () => {
 });
 
 test("each finding shows the quote of the reply it rests on, numbered by its request", async () => {
-  vi.mocked(analyseResponse).mockResolvedValue(ANALYSIS);
+  vi.mocked(canAnalyseWithoutDraft).mockReturnValue(true);
+  vi.mocked(analyseResponse).mockResolvedValue(DIRECT_ANALYSIS);
   render(<ResponseAnalysisWizard filedCase={FILED} onFileFollowUp={() => {}} />);
+  giveQuestions();
   upload();
   await screen.findByText(/Response processed/);
   next();
@@ -131,29 +156,30 @@ test("each finding shows the quote of the reply it rests on, numbered by its req
 });
 
 test("a finished analysis and its appeal are handed over to be kept", async () => {
-  vi.mocked(analyseResponse).mockResolvedValue(ANALYSIS);
+  vi.mocked(canAnalyseWithoutDraft).mockReturnValue(true);
+  vi.mocked(analyseResponse).mockResolvedValue(DIRECT_ANALYSIS);
   vi.mocked(draftAppeal).mockResolvedValue("To, The First Appellate Authority ...");
   const onAnalysed = vi.fn();
   const onAppealDrafted = vi.fn();
   render(
     <ResponseAnalysisWizard filedCase={FILED} onFileFollowUp={() => {}} onAnalysed={onAnalysed} onAppealDrafted={onAppealDrafted} />,
   );
+  giveQuestions();
   upload();
   await screen.findByText(/Response processed/);
 
   expect(onAnalysed).toHaveBeenCalledOnce();
   const [caseId, requests, reply] = onAnalysed.mock.calls[0];
-  expect(caseId).toBe("case-1");
+  expect(caseId).toBe("reply-case");
   expect(requests).toEqual(FILED.requests);
-  expect(reply).toMatchObject({ fileName: "reply.pdf", results: ANALYSIS.results, passages: ANALYSIS.passages });
-  expect(reply.direct).toBeUndefined();
+  expect(reply).toMatchObject({ fileName: "reply.pdf", results: ANALYSIS.results, passages: ANALYSIS.passages, direct: true });
 
   next();
   next();
   next();
   fireEvent.click(screen.getByRole("button", { name: /draft first appeal/i }));
   await screen.findByText(/First Appellate Authority \.\.\./);
-  expect(onAppealDrafted).toHaveBeenCalledWith("case-1", "To, The First Appellate Authority ...");
+  expect(onAppealDrafted).toHaveBeenCalledWith("reply-case", "To, The First Appellate Authority ...");
 
   // Going back and forward keeps the appeal.
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
