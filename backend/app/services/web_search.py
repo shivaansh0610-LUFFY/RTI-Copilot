@@ -47,10 +47,11 @@ SNIPPET_CHARS = 300
 CACHE_DAYS = 7  # records change (a project finishes, a list is updated): a week, not forever
 TIMEOUT_SECONDS = 15.0
 # The endpoint needs no sign-in, so this caps the credits anyone can spend: at most this many
-# fresh searches (not counting answers from the cache) in any hour, for the whole server. 30 an
-# hour is far above what demos and real citizens need, and far below a script draining the
+# fresh searches (not counting answers from the cache) in any hour, for the whole server. The
+# wizard searches every request nothing else found on its own (up to ~5 per grievance), so 60
+# an hour covers about a dozen new grievances, and is still far below a script draining the
 # month's 1,000 in an afternoon.
-MAX_SEARCHES_PER_HOUR = 30
+MAX_SEARCHES_PER_HOUR = 60
 
 _recent_searches: list[float] = []  # time.monotonic() of each fresh search in the last hour
 _recent_lock = threading.Lock()

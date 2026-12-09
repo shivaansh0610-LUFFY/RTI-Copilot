@@ -12,11 +12,10 @@ import {
   Plus,
   Printer,
   RefreshCw,
-  Search,
   WandSparkles,
   X,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { postalLetterHeading, postalLetterText, printText, printTextWithPhotos } from "../../print";
 import { PROBLEMS } from "../home/problems";
@@ -431,6 +430,10 @@ export function PublicInfoStep({
   onRecheck: () => void;
 }) {
   const publicCount = requests.filter((r) => r.publiclyAvailable).length;
+  const { searchFor, retry } = useOfficialWebSearches(requests, CAN_SEARCH_WEB && !isChecking && !error);
+  const searches = requests.filter((r) => !r.publiclyAvailable).map(searchFor);
+  const stillSearching = searches.filter((s) => s?.kind === "searching").length;
+  const webCount = searches.filter((s) => s?.kind === "done" && s.result.leads.length > 0).length;
 
   return (
     <div className="flex flex-col gap-5">
@@ -453,9 +456,7 @@ export function PublicInfoStep({
 
       {!error && (
         <p role="status" className="font-serif text-[20px] font-semibold leading-snug text-ink sm:text-[22px]">
-          {publicCount === 0
-            ? "Nothing found already public. Keep all your requests as they are."
-            : `${publicCount} of ${requests.length} request${requests.length === 1 ? "" : "s"} may already be public.`}
+          {publicInfoHeadline(requests.length, publicCount, webCount, stillSearching)}
         </p>
       )}
 
@@ -494,7 +495,9 @@ export function PublicInfoStep({
                 </p>
               </div>
             )}
-            {!request.publiclyAvailable && CAN_SEARCH_WEB && <OfficialWebSearch request={request} />}
+            {!request.publiclyAvailable && CAN_SEARCH_WEB && (
+              <OfficialWebSearch state={searchFor(request)} onRetry={() => retry(request)} />
+            )}
           </RequestCard>
         ))}
       </div>
@@ -1018,34 +1021,82 @@ function EnclosurePhoto({ photo }: { photo: File }) {
   );
 }
 
-// For a request nothing above found: search gov.in / nic.in sites on demand (never
-// automatically -- each search spends one of a limited number). What comes back are leads to
-// open and check, not a verdict, so the request stays exactly as it is either way.
-function OfficialWebSearch({ request }: { request: InformationRequest }) {
-  const [state, setState] = useState<
-    { kind: "idle" } | { kind: "searching" } | { kind: "done"; result: WebSearchResult } | { kind: "error"; message: string }
-  >({ kind: "idle" });
+type WebSearchState =
+  | { kind: "searching" }
+  | { kind: "done"; result: WebSearchResult }
+  | { kind: "error"; message: string };
 
-  const search = () => {
-    setState({ kind: "searching" });
+// The step's headline counts both kinds of find: records we hold (already public) and
+// pages the official-website search turned up (possible sources, still to be checked).
+function publicInfoHeadline(total: number, publicCount: number, webCount: number, stillSearching: number): string {
+  const plural = total === 1 ? "" : "s";
+  if (publicCount === 0 && webCount === 0) {
+    return stillSearching > 0
+      ? "Nothing in our records yet. Searching official websites..."
+      : "Nothing found already public. Keep all your requests as they are.";
+  }
+  const parts: string[] = [];
+  if (publicCount > 0) parts.push(`${publicCount} of ${total} request${plural} may already be public.`);
+  if (webCount > 0) {
+    parts.push(
+      `${publicCount > 0 ? `${webCount} more` : `${webCount} of ${total} request${plural}`} ${
+        webCount === 1 ? "has" : "have"
+      } possible sources on official websites.`,
+    );
+  }
+  if (stillSearching > 0) parts.push("Still searching...");
+  return parts.join(" ");
+}
+
+// For every request nothing above found, search gov.in / nic.in sites as soon as the step
+// opens (the server keeps each answer for a week, so coming back to this step is free).
+// A request is searched again only if its wording changes.
+function useOfficialWebSearches(requests: InformationRequest[], enabled: boolean) {
+  const [states, setStates] = useState<Record<string, WebSearchState>>({});
+  const started = useRef(new Set<string>());
+
+  const run = (request: InformationRequest) => {
+    const key = searchKey(request);
+    started.current.add(key);
+    setStates((current) => ({ ...current, [key]: { kind: "searching" } }));
     searchOfficialWebsites(request)
-      .then((result) => setState({ kind: "done", result }))
+      .then((result) => setStates((current) => ({ ...current, [key]: { kind: "done", result } })))
       .catch((error: unknown) =>
-        setState({ kind: "error", message: error instanceof Error ? error.message : "The search did not work." }),
+        setStates((current) => ({
+          ...current,
+          [key]: { kind: "error", message: error instanceof Error ? error.message : "The search did not work." },
+        })),
       );
   };
 
-  if (state.kind === "idle" || state.kind === "searching") {
+  useEffect(() => {
+    if (!enabled) return;
+    for (const request of requests) {
+      if (!request.publiclyAvailable && !started.current.has(searchKey(request))) run(request);
+    }
+  });
+
+  return {
+    searchFor: (request: InformationRequest): WebSearchState | undefined => states[searchKey(request)],
+    retry: run,
+  };
+}
+
+function searchKey(request: InformationRequest): string {
+  return `${request.id}
+${request.title}
+${request.authority}`;
+}
+
+// What the search found for one request. What comes back are leads to open and check, not a
+// verdict, so the request stays exactly as it is either way.
+function OfficialWebSearch({ state, onRetry }: { state: WebSearchState | undefined; onRetry: () => void }) {
+  if (!state || state.kind === "searching") {
     return (
-      <button
-        type="button"
-        onClick={search}
-        disabled={state.kind === "searching"}
-        className="mt-3 inline-flex items-center gap-1.5 text-[13px] font-medium text-ink-blue underline underline-offset-2 disabled:no-underline disabled:opacity-70"
-      >
-        {state.kind === "searching" ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />}
-        {state.kind === "searching" ? "Searching official websites..." : "Search official websites for this"}
-      </button>
+      <p className="mt-3 inline-flex items-center gap-1.5 text-[13px] text-ink-3">
+        <Loader2 size={13} className="animate-spin" />
+        Searching official websites...
+      </p>
     );
   }
 
@@ -1053,7 +1104,7 @@ function OfficialWebSearch({ request }: { request: InformationRequest }) {
     return (
       <p className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-[#7a4508]">
         {state.message}
-        <button type="button" onClick={search} className="font-medium text-ink-blue underline underline-offset-2">
+        <button type="button" onClick={onRetry} className="font-medium text-ink-blue underline underline-offset-2">
           Try again
         </button>
       </p>
