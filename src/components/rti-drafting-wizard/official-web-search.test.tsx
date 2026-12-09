@@ -37,36 +37,52 @@ beforeEach(() => {
   searchMock.mockReset();
 });
 
-test("only a request nothing was found for offers the official-website search", () => {
+const LEAD = { title: "PWD RTI disclosures", url: "https://pwddelhi.gov.in/rti", snippet: "Section 4(1)(b)" };
+
+test("only requests nothing was found for are searched, on their own, without a click", async () => {
+  searchMock.mockResolvedValue({ leads: [LEAD], searchedAt: "2026-12-08T09:00:00Z", fromCache: false });
   renderStep([FOUND, NOT_FOUND]);
 
-  expect(screen.getAllByRole("button", { name: /search official websites/i })).toHaveLength(1);
+  await screen.findByRole("link", { name: /PWD RTI disclosures/ });
+  expect(searchMock).toHaveBeenCalledTimes(1);
+  expect(searchMock).toHaveBeenCalledWith(NOT_FOUND);
+  expect(screen.queryByRole("button", { name: /search official websites/i })).toBeNull();
 });
 
-test("leads are shown as unchecked possible sources, and the request stays not public", async () => {
-  searchMock.mockResolvedValue({
-    leads: [{ title: "PWD RTI disclosures", url: "https://pwddelhi.gov.in/rti", snippet: "Section 4(1)(b)" }],
-    searchedAt: "2026-12-08T09:00:00Z",
-    fromCache: false,
-  });
+test("leads are shown as unchecked possible sources, counted in the headline, and the request stays not public", async () => {
+  searchMock.mockResolvedValue({ leads: [LEAD], searchedAt: "2026-12-08T09:00:00Z", fromCache: false });
   renderStep([NOT_FOUND]);
 
-  fireEvent.click(screen.getByRole("button", { name: /search official websites/i }));
-
+  expect(screen.getByRole("status").textContent).toMatch(/searching official websites/i);
   const link = await screen.findByRole("link", { name: /PWD RTI disclosures/ });
   expect(link.getAttribute("href")).toBe("https://pwddelhi.gov.in/rti");
-  expect(searchMock).toHaveBeenCalledWith(NOT_FOUND);
   expect(screen.getByText(/not checked by us/i)).toBeTruthy();
   expect(screen.queryByText("Already public")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("1 of 1 request has possible sources on official websites.");
+});
+
+test("the headline adds web finds to what our records found", async () => {
+  searchMock.mockResolvedValue({ leads: [LEAD], searchedAt: "2026-12-08T09:00:00Z", fromCache: false });
+  renderStep([FOUND, NOT_FOUND, { ...NOT_FOUND, id: "RQ-003", title: "Contractor bills" }]);
+
+  await screen.findAllByRole("link", { name: /PWD RTI disclosures/ });
+  expect(screen.getByRole("status").textContent).toBe(
+    "1 of 3 requests may already be public. 2 more have possible sources on official websites.",
+  );
 });
 
 test("no leads says so", async () => {
   searchMock.mockResolvedValue({ leads: [], searchedAt: "2026-12-08T09:00:00Z", fromCache: true });
   renderStep([NOT_FOUND]);
 
-  fireEvent.click(screen.getByRole("button", { name: /search official websites/i }));
-
   expect(await screen.findByText(/no pages on official/i)).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toMatch(/nothing found already public/i);
+});
+
+test("nothing is searched while the records check is still running", () => {
+  render(<PublicInfoStep requests={[NOT_FOUND]} isChecking={true} error="" onRecheck={() => {}} />);
+
+  expect(searchMock).not.toHaveBeenCalled();
 });
 
 test("the server's reason is shown when it cannot search, with a retry", async () => {
@@ -74,9 +90,9 @@ test("the server's reason is shown when it cannot search, with a retry", async (
   searchMock.mockResolvedValueOnce({ leads: [], searchedAt: "2026-12-08T09:00:00Z", fromCache: false });
   renderStep([NOT_FOUND]);
 
-  fireEvent.click(screen.getByRole("button", { name: /search official websites/i }));
   expect(await screen.findByText(/limit has been reached/i)).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: /try again/i }));
   expect(await screen.findByText(/no pages on official/i)).toBeTruthy();
+  expect(searchMock).toHaveBeenCalledTimes(2);
 });
