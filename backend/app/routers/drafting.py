@@ -6,7 +6,7 @@ from app.config import get_settings
 from app.models import Case
 from app.routers.cases import CaseDep, SessionDep
 from app.schemas import ClarifyResult, DecomposeBody, DraftBody, DraftResponse, InformationRequest, RequestsBody
-from app.schemas.preflight import PreflightResult
+from app.schemas.preflight import PreflightResult, SuggestedTitle, SuggestTitleBody
 from app.services import preflight
 from app.services.drafting import mock, real
 from app.services.drafting.specificity import is_vague
@@ -70,6 +70,15 @@ def preflight_check(case: CaseDep, body: RequestsBody) -> PreflightResult:
     """The officer check: the excuses a reluctant PIO could use against each request. Changes
     nothing; the citizen decides what to fix before the draft."""
     return preflight.check_requests(case.grievance_text, body.requests, use_ai=get_settings().use_llm_drafting)
+
+
+@router.post("/suggest-title", response_model=SuggestedTitle)
+def suggest_title(case: CaseDep, body: SuggestTitleBody) -> SuggestedTitle:
+    """A clearer wording for a request the citizen added in their own words. Changes nothing:
+    the citizen picks which wording to keep."""
+    if not get_settings().use_llm_drafting:
+        return SuggestedTitle()
+    return SuggestedTitle(suggested_title=preflight.suggest_title(case.grievance_text, body.title, place=body.place))
 
 
 @router.post("/draft", response_model=DraftResponse, response_model_exclude_none=True)

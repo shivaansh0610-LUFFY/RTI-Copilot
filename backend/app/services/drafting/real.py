@@ -13,6 +13,7 @@ from app.schemas import Citation, ClarifyQuestion, ClarifyResult, InformationReq
 from app.services import grounding, llm, public_info
 from app.services.drafting import mock
 from app.services.drafting.mock import DEFAULT_AUTHORITY, RECORD_TYPES_KEY, RECORD_TYPES_SEPARATOR
+from app.services.pio_review import has_place
 
 logger = logging.getLogger(__name__)
 
@@ -68,9 +69,11 @@ the grievance says "since 2 months", put {"period": "Last 2 months"} in answers 
 not include a period question. If it names a street, put the location in answers too.
 
 "questions" holds only what is genuinely still missing, 0 to 3 of them. The citizen can \
-only click your options — there is no text box, so never write an option like "Other \
-(specify)" or "Something else" that expects them to type an answer; every option must be \
-a complete, useful answer on its own. A time period is always needed, so if the grievance \
+click one of your options or type an answer of their own, so never write an option like \
+"Other (specify)" or "Something else"; every option must be a complete, useful answer on \
+its own. If the grievance does not name the place (a street, a landmark or an area), ask \
+where it is with the key "location" and an empty options list [], because only the \
+citizen knows it and they will type it. A time period is always needed, so if the grievance \
 does not already state one clearly enough for "answers", include a period question with \
 generic buckets like ["Last 6 months", "Last 1 year", "Last 2 years", "More than 2 years"] \
 — but never ask it if "answers" already has "period".
@@ -168,6 +171,13 @@ def _parsed_question(item: dict) -> ClarifyQuestion:
     )
 
 
+_PLACE_KEY = re.compile(r"location|place|street|road|address|landmark|area", re.IGNORECASE)
+
+
+def _covers_place(keys: list[str]) -> bool:
+    return any(_PLACE_KEY.search(key) for key in keys)
+
+
 def _generate_clarify_result(grievance: str) -> ClarifyResult:
     try:
         payload = llm.complete_json(CLARIFY_SYSTEM_PROMPT, f"Grievance: {grievance}")
@@ -178,6 +188,9 @@ def _generate_clarify_result(grievance: str) -> ClarifyResult:
         questions = [_parsed_question(item) for item in payload.get("questions") or []]
         if "period" not in answers and not any(question.key == "period" for question in questions):
             raise ValueError("Model resolved 'period' neither in answers nor as a question")
+        if not has_place(grievance) and not _covers_place([*answers, *(question.key for question in questions)]):
+            # The model does not always ask; without a place the requests cannot name the road.
+            questions.insert(0, mock.location_question())
         return ClarifyResult(answers=answers, questions=questions)
     except Exception:
         logger.warning("LLM clarify-result generation failed, falling back to mock", exc_info=True)
@@ -238,9 +251,18 @@ def _matches_a_chosen_type(item: dict, chosen_types: list[str]) -> bool:
     but may phrase it slightly differently (e.g. "Inspection reports" for "Inspection report")."""
     haystack = f"{item.get('category', '')} {item.get('title', '')}".lower()
     return any(
-        chosen.lower() in haystack or haystack.find(chosen.lower().rstrip("s")) != -1
+        chosen.lower() in haystack
+        or haystack.find(chosen.lower().rstrip("s")) != -1
+        or (chosen not in mock.RECORD_TYPE_REQUESTS and _shares_words(chosen, haystack))
         for chosen in chosen_types
     )
+
+
+def _shares_words(typed: str, haystack: str) -> bool:
+    """For a record type the citizen typed (not one of the options): the model words its request
+    its own way, so half of the typed type's longer words appearing in it is a match."""
+    words = [word.rstrip("s") for word in re.findall(r"[a-z]+", typed.lower()) if len(word) >= 4]
+    return bool(words) and 2 * sum(word in haystack for word in words) >= len(words)
 
 
 def decompose_grievance(grievance: str, clarification: dict[str, str]) -> list[InformationRequest]:

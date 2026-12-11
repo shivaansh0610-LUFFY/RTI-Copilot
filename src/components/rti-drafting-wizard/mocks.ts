@@ -6,7 +6,7 @@ import type {
   PreflightResult,
   WebSearchResult,
 } from "../../types";
-import { MULTI_SELECT_SEPARATOR, PERIOD_OPTIONS, RECORD_TYPES_KEY } from "./constants";
+import { LOCATION_KEY, MULTI_SELECT_SEPARATOR, PERIOD_OPTIONS, RECORD_TYPES_KEY } from "./constants";
 import { checkLocally } from "./preflight";
 import { apiFetch } from "../../apiFetch";
 
@@ -55,6 +55,29 @@ const RECORD_TYPE_KEYWORDS: Record<string, string[]> = {
     "complaint", "complained", "letter", "reply", "replied", "email", "correspond", "response", "contacted",
   ],
 };
+
+// Matches has_place in app/services/pio_review.py: a "Location:" line or GPS coordinates, a
+// capitalised name followed by Road, Marg, Nagar..., "Sector 4"-style areas, "near <Landmark>",
+// or the Hindi words for them. The name pattern is case-sensitive on purpose.
+const PLACE_NAME =
+  /\b[A-Z][a-z]+\s+(Road|Marg|Street|Lane|Path|Nagar|Vihar|Enclave|Colony|Chowk|Bagh|Puri|Park|Village|Gali|Market)\b|\b(Sector|Block|Pocket|Phase|Ward)\s+[A-Z0-9]|\bnear\s+[A-Z]/;
+const PLACE_LINE = /^\s*(location|address|place)\b|\b\d{1,2}\.\d{3,},\s*\d{2,3}\.\d{3,}\b/im;
+const PLACE_HINDI = /स्थान|पता|मार्ग|सड़क|रोड|गली|नगर|कॉलोनी|सेक्टर/;
+
+export function hasPlace(text: string): boolean {
+  return PLACE_LINE.test(text) || PLACE_NAME.test(text) || PLACE_HINDI.test(text);
+}
+
+// Matches typed_record_title in app/services/drafting/mock.py: a record type the citizen typed,
+// worded as a request for a copy of it.
+export function typedRecordTitle(text: string): string {
+  const cleaned = text.split(/\s+/).filter(Boolean).join(" ").replace(/\.+$/, "");
+  if (/^\s*(certified\s+)?(cop(y|ies)|details|records?|list)\s+of\b/i.test(cleaned)) {
+    return cleaned[0].toUpperCase() + cleaned.slice(1);
+  }
+  const first = /^.[A-Z]/.test(cleaned) ? cleaned : cleaned[0].toLowerCase() + cleaned.slice(1);
+  return `Copy of the ${first}`;
+}
 
 function detectedPeriod(grievance: string): string | undefined {
   const match = PERIOD_MENTION.exec(grievance);
@@ -122,6 +145,14 @@ export async function getClarifyQuestions(caseId: string | undefined, grievance:
   const answers: Record<string, string> = {};
   const questions: ClarifyResult["questions"] = [];
 
+  if (!hasPlace(grievance)) {
+    questions.push({
+      key: LOCATION_KEY,
+      question: "Where exactly is the problem? Type the road name or a nearby landmark.",
+      options: [],
+    });
+  }
+
   const period = detectedPeriod(grievance);
   if (period) {
     answers.period = period;
@@ -159,17 +190,23 @@ export async function decomposeGrievance(
   }
 
   const period = clarification.period ?? "Last 1 year";
-  const chosen = (clarification[RECORD_TYPES_KEY] ?? "")
-    .split(MULTI_SELECT_SEPARATOR)
-    .map((part) => part.trim())
-    .filter((part) => part in RECORD_TYPE_REQUESTS);
+  const location = (clarification[LOCATION_KEY] ?? "").trim();
+  const parts = (clarification[RECORD_TYPES_KEY] ?? "").split(MULTI_SELECT_SEPARATOR).map((part) => part.trim());
+  const chosen = parts.filter((part) => part in RECORD_TYPE_REQUESTS);
+  // What the citizen typed instead of (or as well as) picking an option.
+  const typed = parts.filter((part) => part && !(part in RECORD_TYPE_REQUESTS));
   // No record-type question was asked (e.g. a follow-up skips Clarify) -- keep the old,
   // unconditional set of three so that path is unaffected.
-  const types = chosen.length > 0 ? chosen : Object.keys(RECORD_TYPE_REQUESTS).slice(0, 3);
+  const types = chosen.length > 0 || typed.length > 0 ? chosen : Object.keys(RECORD_TYPE_REQUESTS).slice(0, 3);
+  const titled = [
+    ...types.map((recordType) => RECORD_TYPE_REQUESTS[recordType]),
+    ...typed.map((text) => ({ category: "Other records", title: typedRecordTitle(text), quality: "good" as const })),
+  ];
 
-  return types.map((recordType, index) => ({
+  return titled.map((details, index) => ({
     id: `RQ-${String(index + 1).padStart(3, "0")}`,
-    ...RECORD_TYPE_REQUESTS[recordType],
+    ...details,
+    title: location ? `${details.title} (location: ${location})` : details.title,
     authority: DEFAULT_AUTHORITY,
     period,
     source: "generated",
@@ -193,6 +230,26 @@ export async function createCustomRequest(
     quality: wordCount >= 6 ? "good" : "needs-detail",
     source: "custom",
   };
+}
+
+// POST /cases/:id/suggest-title: a clearer wording for a request the citizen wrote themselves,
+// or undefined when there is none (no backend, AI off or unavailable). Never throws: the
+// citizen's own wording is always a fine answer.
+export async function suggestRequestTitle(
+  caseId: string | undefined,
+  title: string,
+  place = "",
+): Promise<string | undefined> {
+  if (!API_URL || !caseId) return undefined;
+  try {
+    const result = await postJson<{ suggestedTitle?: string | null }>(`/cases/${caseId}/suggest-title`, {
+      title,
+      place,
+    });
+    return result.suggestedTitle ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // POST /cases/:id/public-info-check. Mirrors mock.check_public_info in

@@ -76,11 +76,14 @@ export function RequestCard({
   request,
   rightSlot,
   onRemove,
+  showBasis = true,
   children,
 }: {
   request: InformationRequest;
   rightSlot?: React.ReactNode;
   onRemove?: () => void;
+  // The "Why ask for this" passage: shown where the requests are made, not on every later step.
+  showBasis?: boolean;
   children?: React.ReactNode;
 }) {
   return (
@@ -112,7 +115,7 @@ export function RequestCard({
           {request.context}
         </p>
       )}
-      {request.basis && (
+      {showBasis && request.basis && (
         <div className="mt-3 rounded-md bg-paper-light p-3 text-[13px] text-ink-3">
           <p className="flex items-center gap-1.5 font-mono text-[11.5px] font-semibold uppercase tracking-[0.1em] text-brown">
             <BookOpen size={12} />

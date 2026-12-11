@@ -1,3 +1,5 @@
+from pydantic import Field
+
 from app.schemas.base import ApiModel
 
 # Mirrors PreflightResult in src/types.ts. Change both together.
@@ -22,3 +24,14 @@ class PreflightResult(ApiModel):
     items: list[PreflightItem]
     # False when only the fixed rules ran (AI drafting off, or the model call failed).
     ai_used: bool
+
+
+class SuggestTitleBody(ApiModel):
+    title: str = Field(min_length=1, max_length=1000)  # InformationRequest.title
+    # The place the citizen typed in the clarifying questions, when the grievance names none.
+    place: str = Field(default="", max_length=200)
+
+
+class SuggestedTitle(ApiModel):
+    # None when there is no better wording (or the AI is off or unavailable): keep the citizen's.
+    suggested_title: str | None = None

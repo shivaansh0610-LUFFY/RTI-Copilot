@@ -10,7 +10,7 @@ import type {
   InformationRequest,
   PreflightResult,
 } from "../../types";
-import { ALL_STEPS, type StepId } from "./constants";
+import { ALL_STEPS, LOCATION_KEY, type StepId } from "./constants";
 import { inspectionRequest, suggestsInspection, type InspectionKind } from "./inspection";
 import { locationLine, withLocationLine, type IssueLocation } from "./location";
 import {
@@ -22,6 +22,7 @@ import {
   generateDraft,
   getClarifyQuestions,
   runPreflight,
+  suggestRequestTitle,
 } from "./mocks";
 import { qualityOf } from "./preflight";
 import {
@@ -151,7 +152,7 @@ export default function RtiDraftingWizard({
   }
 
   function handleClarifyContinue() {
-    if (clarifyQuestions.some((question) => !clarificationAnswers[question.key])) {
+    if (clarifyQuestions.some((question) => !clarificationAnswers[question.key]?.trim())) {
       setClarifyError("Please answer every question before continuing.");
       return;
     }
@@ -184,6 +185,17 @@ export default function RtiDraftingWizard({
 
   function handleRemoveRequest(id: string) {
     setRequests((prev) => prev.filter((r) => r.id !== id));
+  }
+
+  function handleRestoreRequest(request: InformationRequest) {
+    setRequests((prev) => (prev.some((r) => r.id === request.id) ? prev : [...prev, request]));
+  }
+
+  // A clearer wording for a request the citizen typed. Any failure just means none.
+  function suggestTitle(title: string): Promise<string | undefined> {
+    return ensureCase()
+      .then((id) => suggestRequestTitle(id, title, clarificationAnswers[LOCATION_KEY] ?? ""))
+      .catch(() => undefined);
   }
 
   function handleAddInspection(kind: InspectionKind) {
@@ -379,6 +391,7 @@ export default function RtiDraftingWizard({
               isFollowUp={Boolean(followUp)}
               suggestInspection={suggestsInspection(grievance)}
               onAdd={handleAddRequest}
+              onSuggest={suggestTitle}
               onAddInspection={handleAddInspection}
               onRemove={handleRemoveRequest}
               error={requestsError}
@@ -391,6 +404,8 @@ export default function RtiDraftingWizard({
               isChecking={isLoading}
               error={publicInfoError}
               onRecheck={() => checkPublicInfoForRequests(requests, ensureCase())}
+              onRemove={handleRemoveRequest}
+              onRestore={handleRestoreRequest}
             />
           )}
 

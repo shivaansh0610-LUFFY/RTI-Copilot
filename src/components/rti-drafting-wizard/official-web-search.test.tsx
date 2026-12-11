@@ -30,7 +30,9 @@ const FOUND: InformationRequest = {
 };
 
 function renderStep(requests: InformationRequest[]) {
-  render(<PublicInfoStep requests={requests} isChecking={false} error="" onRecheck={() => {}} />);
+  render(
+    <PublicInfoStep requests={requests} isChecking={false} error="" onRecheck={() => {}} onRemove={() => {}} onRestore={() => {}} />,
+  );
 }
 
 beforeEach(() => {
@@ -80,7 +82,9 @@ test("no leads says so", async () => {
 });
 
 test("nothing is searched while the records check is still running", () => {
-  render(<PublicInfoStep requests={[NOT_FOUND]} isChecking={true} error="" onRecheck={() => {}} />);
+  render(
+    <PublicInfoStep requests={[NOT_FOUND]} isChecking={true} error="" onRecheck={() => {}} onRemove={() => {}} onRestore={() => {}} />,
+  );
 
   expect(searchMock).not.toHaveBeenCalled();
 });

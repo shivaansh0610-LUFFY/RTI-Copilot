@@ -193,6 +193,40 @@ def check_requests(grievance: str, requests: list[InformationRequest], *, use_ai
     return PreflightResult(items=items, ai_used=ai_used)
 
 
+SUGGEST_PROMPT = """You help a citizen word one Right to Information (RTI) request to the \
+Public Works Department, Government of NCT of Delhi, before it is filed. They wrote it in \
+their own words.
+
+Rewrite it as one precise request for existing records that a Public Information Officer can \
+act on, starting like "Copy of" or "Details of". Keep the citizen's meaning and do not add \
+anything else they did not ask for. Name the road or place (its street or landmark) so the \
+record can be found, but only a place that the grievance, the place given or the request \
+itself names. The \
+period is shown separately, so leave time out of the title. Never invent a date, month, year, \
+amount, number or name, and never write a [placeholder].
+
+Respond with ONLY one JSON object, no prose, no markdown fences: {"title": "<the request>"}"""
+
+
+def suggest_title(grievance: str, title: str, *, place: str = "") -> str | None:
+    """A clearer wording for a request the citizen wrote themselves, or None when the model has
+    nothing better, cannot be reached, or its wording fails the same checks as the officer
+    check's rewrites."""
+    request = InformationRequest(id="RQ-NEW", category="Other", title=title, authority="", period="", quality="good")
+    try:
+        payload = llm.complete_json(
+            SUGGEST_PROMPT,
+            f"Grievance:\n{grievance}\n"
+            + (f"\nPlace given by the citizen: {place.strip()}\n" if place.strip() else "")
+            + f"\nThe citizen's request:\n{title}",
+            max_tokens=3000,
+        )
+    except Exception:
+        logger.warning("Suggesting a wording failed; the citizen's own is kept", exc_info=True)
+        return None
+    return _usable_rewrite(payload.get("title") if isinstance(payload, dict) else None, request)
+
+
 def _issue(code: str) -> PreflightIssue:
     excuse = EXCUSES[code]
     return PreflightIssue(
