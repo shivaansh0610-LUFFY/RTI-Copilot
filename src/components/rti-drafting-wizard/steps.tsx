@@ -31,7 +31,7 @@ import type {
   WebSearchResult,
 } from "../../types";
 import { PaperCard, Sheet, Stamp } from "../layout/Paper";
-import { MULTI_SELECT_SEPARATOR } from "./constants";
+import { LOCATION_KEY, MULTI_SELECT_SEPARATOR } from "./constants";
 import { CAN_SEARCH_WEB, searchOfficialWebsites } from "./mocks";
 import { INSPECTION_IDS, type InspectionKind } from "./inspection";
 import type { IssueLocation } from "./location";
@@ -168,6 +168,40 @@ export function ClarifyStep({
         const chosen = question.multi
           ? answers[question.key]?.split(MULTI_SELECT_SEPARATOR).filter(Boolean) ?? []
           : [];
+        const answer = answers[question.key] ?? "";
+        // Whatever the citizen typed rather than picked: an answer that is not one of the options.
+        const typed = question.multi
+          ? chosen.filter((value) => !question.options.includes(value)).join(MULTI_SELECT_SEPARATOR)
+          : question.options.includes(answer)
+            ? ""
+            : answer;
+        const type = (value: string) => {
+          if (!question.multi) {
+            onSelect(question.key, value);
+            return;
+          }
+          const picked = chosen.filter((option) => question.options.includes(option));
+          onSelect(question.key, [...picked, ...(value ? [value] : [])].join(MULTI_SELECT_SEPARATOR));
+        };
+        // No options (the location): only the citizen knows the answer, so it is typed.
+        if (question.options.length === 0) {
+          return (
+            <div key={question.key} className="flex flex-col gap-2">
+              <label htmlFor={`clarify-${question.key}`} className="font-serif text-[17px] font-semibold text-ink">
+                {question.question}
+              </label>
+              <input
+                id={`clarify-${question.key}`}
+                type="text"
+                value={answer}
+                onChange={(event) => onSelect(question.key, event.target.value)}
+                maxLength={200}
+                placeholder={question.key === LOCATION_KEY ? "e.g. Vikas Marg, near Laxmi Nagar Metro Station" : ""}
+                className="paper-field min-h-11 px-3 text-[14.5px]"
+              />
+            </div>
+          );
+        }
         return (
           <div key={question.key} className="flex flex-col gap-2">
             <label className="font-serif text-[17px] font-semibold text-ink">
@@ -206,6 +240,15 @@ export function ClarifyStep({
                 );
               })}
             </div>
+            <input
+              type="text"
+              value={typed}
+              onChange={(event) => type(event.target.value)}
+              maxLength={200}
+              aria-label={`${question.question} Or type your own answer`}
+              placeholder={question.multi ? "Something else? Type it here" : "Or type your own answer"}
+              className="paper-field min-h-10 max-w-md px-3 text-[14px]"
+            />
           </div>
         );
       })}
@@ -220,6 +263,7 @@ export function RequestsStep({
   isFollowUp,
   suggestInspection,
   onAdd,
+  onSuggest,
   onAddInspection,
   onRemove,
   error,
@@ -229,6 +273,8 @@ export function RequestsStep({
   // The complaint is about a repair that did not last or poor quality.
   suggestInspection: boolean;
   onAdd: (title: string, category: string) => Promise<void>;
+  // A clearer wording for the citizen's own request, or undefined when there is none.
+  onSuggest: (title: string) => Promise<string | undefined>;
   onAddInspection: (kind: InspectionKind) => void;
   onRemove: (id: string) => void;
   error: string;
@@ -238,12 +284,23 @@ export function RequestsStep({
   const [category, setCategory] = useState("");
   const [formError, setFormError] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  // A clearer wording offered for the typed request; the citizen picks which one to add.
+  const [suggestion, setSuggestion] = useState<string | undefined>();
 
   function resetForm() {
     setIsAdding(false);
     setTitle("");
     setCategory("");
     setFormError("");
+    setSuggestion(undefined);
+  }
+
+  function add(wording: string) {
+    setIsSaving(true);
+    onAdd(wording, category).then(() => {
+      setIsSaving(false);
+      resetForm();
+    });
   }
 
   function handleAdd() {
@@ -252,9 +309,13 @@ export function RequestsStep({
       return;
     }
     setIsSaving(true);
-    onAdd(title, category).then(() => {
-      setIsSaving(false);
-      resetForm();
+    onSuggest(title.trim()).then((suggested) => {
+      if (suggested && suggested.trim().toLowerCase() !== title.trim().toLowerCase()) {
+        setIsSaving(false);
+        setSuggestion(suggested);
+        return;
+      }
+      add(title);
     });
   }
 
@@ -293,7 +354,10 @@ export function RequestsStep({
             <textarea
               id="custom-request-title"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                setSuggestion(undefined);
+              }}
               rows={2}
               maxLength={1000}
               placeholder="e.g. Name of the contractor and the date the repair work was completed"
@@ -319,15 +383,36 @@ export function RequestsStep({
             />
           </div>
           {formError && <p className="text-[13.5px] font-medium text-stamp">{formError}</p>}
-          <div className="flex justify-end gap-2">
-            <SecondaryButton onClick={resetForm} disabled={isSaving}>
-              Cancel
-            </SecondaryButton>
-            <PrimaryButton onClick={handleAdd} disabled={isSaving}>
-              {isSaving && <Loader2 size={14} className="animate-spin" />}
-              Add request
-            </PrimaryButton>
-          </div>
+          {suggestion ? (
+            <div className="flex flex-col gap-3 rounded-md border border-ink-blue/30 bg-paper p-3 sm:p-4">
+              <div>
+                <p className="text-sm font-semibold text-ink">Suggested wording</p>
+                <p className="text-xs text-muted">
+                  Asks for a record, so it is harder to refuse and easier to find already published.
+                </p>
+              </div>
+              <p className="font-serif text-[15px] font-semibold leading-snug text-ink">{suggestion}</p>
+              <div className="flex flex-wrap justify-end gap-2">
+                <SecondaryButton onClick={() => add(title)} disabled={isSaving}>
+                  Keep my wording
+                </SecondaryButton>
+                <PrimaryButton onClick={() => add(suggestion)} disabled={isSaving}>
+                  {isSaving && <Loader2 size={14} className="animate-spin" />}
+                  Use this wording
+                </PrimaryButton>
+              </div>
+            </div>
+          ) : (
+            <div className="flex justify-end gap-2">
+              <SecondaryButton onClick={resetForm} disabled={isSaving}>
+                Cancel
+              </SecondaryButton>
+              <PrimaryButton onClick={handleAdd} disabled={isSaving}>
+                {isSaving && <Loader2 size={14} className="animate-spin" />}
+                {isSaving ? "Checking the wording..." : "Add request"}
+              </PrimaryButton>
+            </div>
+          )}
         </div>
       ) : (
         <button
@@ -417,18 +502,35 @@ function InspectionOffer({
 
 // The "already public?" step: every request, flagged when it can be traced to a real source to
 // check for yourself -- never a bare "already public" with nothing to point to (see
-// app.services.public_info). Nothing here removes a request; the citizen decides.
+// app.services.public_info). Nothing is removed for the citizen: they remove what they already
+// have themselves (and can undo it), and the last request always stays.
 export function PublicInfoStep({
   requests,
   isChecking,
   error,
   onRecheck,
+  onRemove,
+  onRestore,
 }: {
   requests: InformationRequest[];
   isChecking: boolean;
   error: string;
   onRecheck: () => void;
+  onRemove: (id: string) => void;
+  onRestore: (request: InformationRequest) => void;
 }) {
+  const [removed, setRemoved] = useState<InformationRequest[]>([]);
+  const canRemove = requests.length > 1;
+  const remove = (request: InformationRequest) => {
+    setRemoved((current) => [...current, request]);
+    onRemove(request.id);
+  };
+  const undo = () => {
+    const last = removed[removed.length - 1];
+    if (!last) return;
+    setRemoved((current) => current.slice(0, -1));
+    onRestore(last);
+  };
   const publicCount = requests.filter((r) => r.publiclyAvailable).length;
   const { searchFor, retry } = useOfficialWebSearches(requests, CAN_SEARCH_WEB && !isChecking && !error);
   const searches = requests.filter((r) => !r.publiclyAvailable).map(searchFor);
@@ -456,7 +558,16 @@ export function PublicInfoStep({
 
       {!error && (
         <p role="status" className="font-serif text-[20px] font-semibold leading-snug text-ink sm:text-[22px]">
-          {publicInfoHeadline(requests.length, publicCount, webCount, stillSearching)}
+          {publicInfoHeadline(requests.length, publicCount, webCount, stillSearching, removed.length)}
+        </p>
+      )}
+
+      {removed.length > 0 && (
+        <p className="-mt-2 flex flex-wrap items-center gap-2 text-[13.5px] text-ink-3">
+          Removed from your RTI: {removed.length} request{removed.length === 1 ? "" : "s"} you already have.
+          <button type="button" onClick={undo} className="font-medium text-ink-blue underline underline-offset-2">
+            Undo
+          </button>
         </p>
       )}
 
@@ -465,6 +576,8 @@ export function PublicInfoStep({
           <RequestCard
             key={request.id}
             request={request}
+            showBasis={false}
+            onRemove={canRemove ? () => remove(request) : undefined}
             rightSlot={
               request.publiclyAvailable ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#e6f6ec] px-2.5 py-0.5 text-xs font-semibold text-leaf">
@@ -489,14 +602,15 @@ export function PublicInfoStep({
                   </a>
                 </p>
                 <CheckById sourceTitle={request.publicSource.title} />
-                <p className="mt-1.5 text-xs text-muted">
-                  Still want it as an official certified copy? Leave this request as is -- nothing
-                  here removes it for you.
-                </p>
+                <RemoveIfFound onRemove={canRemove ? () => remove(request) : undefined} />
               </div>
             )}
             {!request.publiclyAvailable && CAN_SEARCH_WEB && (
-              <OfficialWebSearch state={searchFor(request)} onRetry={() => retry(request)} />
+              <OfficialWebSearch
+                state={searchFor(request)}
+                onRetry={() => retry(request)}
+                onRemove={canRemove ? () => remove(request) : undefined}
+              />
             )}
           </RequestCard>
         ))}
@@ -1028,11 +1142,18 @@ type WebSearchState =
 
 // The step's headline counts both kinds of find: records we hold (already public) and
 // pages the official-website search turned up (possible sources, still to be checked).
-function publicInfoHeadline(total: number, publicCount: number, webCount: number, stillSearching: number): string {
+function publicInfoHeadline(
+  total: number,
+  publicCount: number,
+  webCount: number,
+  stillSearching: number,
+  removedCount = 0,
+): string {
   const plural = total === 1 ? "" : "s";
   if (publicCount === 0 && webCount === 0) {
-    return stillSearching > 0
-      ? "Nothing in our records yet. Searching official websites..."
+    if (stillSearching > 0) return "Nothing in our records yet. Searching official websites...";
+    return removedCount > 0
+      ? "Nothing else found already public. Keep the rest as they are."
       : "Nothing found already public. Keep all your requests as they are.";
   }
   const parts: string[] = [];
@@ -1090,7 +1211,16 @@ ${request.authority}`;
 
 // What the search found for one request. What comes back are leads to open and check, not a
 // verdict, so the request stays exactly as it is either way.
-function OfficialWebSearch({ state, onRetry }: { state: WebSearchState | undefined; onRetry: () => void }) {
+function OfficialWebSearch({
+  state,
+  onRetry,
+  onRemove,
+}: {
+  state: WebSearchState | undefined;
+  onRetry: () => void;
+  onRemove?: () => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
   if (!state || state.kind === "searching") {
     return (
       <p className="mt-3 inline-flex items-center gap-1.5 text-[13px] text-ink-3">
@@ -1125,28 +1255,79 @@ function OfficialWebSearch({ state, onRetry }: { state: WebSearchState | undefin
     <div className="mt-3 rounded-md border border-rule bg-paper p-3 text-[13px] text-ink-2">
       <p className="font-medium">Possible sources on official websites (searched {when})</p>
       <p className="mt-0.5 text-xs text-muted">
-        Not checked by us: open each one and see if it really has what you asked for. Your request
-        stays in your RTI either way.
+        Not checked by us: open each one and see if it really has what you asked for.
       </p>
-      <ul className="mt-2 flex flex-col gap-2">
-        {leads.map((lead) => (
-          <li key={lead.url}>
+      <ul className="mt-2.5 flex flex-col gap-2.5">
+        {(showAll ? leads : leads.slice(0, LEADS_SHOWN)).map((lead) => (
+          <li key={lead.url} className="min-w-0">
             <a
               href={lead.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-medium text-ink-blue underline underline-offset-2"
+              title={lead.url}
+              className="flex min-w-0 items-center gap-1 font-medium text-ink-blue underline underline-offset-2"
             >
-              {lead.title}
-              <ExternalLink size={11} />
+              <span className="truncate">{leadLabel(lead)}</span>
+              <ExternalLink size={11} className="shrink-0" />
             </a>
-            <span className="block break-all text-xs text-muted">{hostOf(lead.url)}</span>
-            {lead.snippet && <span className="mt-0.5 block text-xs text-ink-3">{lead.snippet}</span>}
+            <span className="block truncate text-xs text-muted">{hostOf(lead.url)}</span>
+            {lead.snippet && <span className="mt-0.5 line-clamp-2 text-xs text-ink-3">{lead.snippet}</span>}
           </li>
         ))}
       </ul>
+      {leads.length > LEADS_SHOWN && (
+        <button
+          type="button"
+          onClick={() => setShowAll(!showAll)}
+          className="mt-2 text-xs font-medium text-ink-blue underline underline-offset-2"
+        >
+          {showAll ? "Show fewer" : `Show ${leads.length - LEADS_SHOWN} more`}
+        </button>
+      )}
+      <RemoveIfFound onRemove={onRemove} />
     </div>
   );
+}
+
+// Under something found for a request: the citizen may already have what they wanted, so the
+// request can go. A certified copy is still worth asking for, so it stays unless they remove it.
+function RemoveIfFound({ onRemove }: { onRemove?: () => void }) {
+  return (
+    <p className="mt-2 text-xs text-muted">
+      {onRemove ? (
+        <>
+          Got what you need here?{" "}
+          <button type="button" onClick={onRemove} className="font-medium text-ink-blue underline underline-offset-2">
+            Remove it from my RTI
+          </button>
+          . Want an official certified copy instead? Keep it.
+        </>
+      ) : (
+        "Want an official certified copy? Keep this request: it is the only one in your RTI."
+      )}
+    </p>
+  );
+}
+
+// How many found pages a card shows before "Show more": the rest only crowd the request.
+const LEADS_SHOWN = 2;
+
+// A page's title, or for a bare file (the title is just its address or file name), the file
+// name made readable: "Completed-Project-30-06-2024.pdf" -> "Completed Project 30 06 2024 (PDF)".
+function leadLabel(lead: { title: string; url: string }): string {
+  const title = lead.title.trim();
+  const isAddress = !title || /^https?:\/\//i.test(title);
+  const isFileName = /^[\w.-]+$/.test(title) && !/\s/.test(title);
+  if (!isAddress && !isFileName) return title;
+  let file = "";
+  try {
+    file = decodeURIComponent(new URL(lead.url).pathname.split("/").filter(Boolean).pop() ?? "");
+  } catch {
+    return title || lead.url;
+  }
+  const pdf = /\.pdf$/i.test(file);
+  const words = file.replace(/\.[a-z0-9]{2,4}$/i, "").replace(/[_-]+/g, " ").trim();
+  return words ? `${words}${pdf ? " (PDF)" : ""}` : hostOf(lead.url);
 }
 
 function hostOf(url: string): string {

@@ -15,9 +15,11 @@ def test_clarify_questions_returns_the_mock_questions(client, case_id):
     body = response.json()
     assert body["answers"] == {}
     questions = body["questions"]
-    assert [q["key"] for q in questions] == ["period", "knowsAuthority", "recordTypes"]
-    assert questions[2]["multi"] is True
-    for question in questions:
+    # The grievance names no road, so the location comes first, typed by the citizen (no options).
+    assert [q["key"] for q in questions] == ["location", "period", "knowsAuthority", "recordTypes"]
+    assert questions[0]["options"] == []
+    assert questions[3]["multi"] is True
+    for question in questions[1:]:
         assert question["question"]
         assert len(question["options"]) >= 2
 

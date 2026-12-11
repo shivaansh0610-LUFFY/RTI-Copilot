@@ -200,7 +200,7 @@ def test_generate_clarify_result_detects_record_types_from_the_options_when_the_
         },
     )
 
-    result = real.generate_clarify_result("The streetlights have not worked in months")
+    result = real.generate_clarify_result("The streetlights on Vikas Marg have not worked in months")
 
     assert result.questions[0].key == real.RECORD_TYPES_KEY
     assert result.questions[0].multi is True
@@ -531,3 +531,37 @@ def test_appeal_accepts_a_relief_list_after_the_grounds(monkeypatch):
     monkeypatch.setattr(appeal.llm, "complete_json", lambda *a, **k: {"appeal": text})
 
     assert appeal.generate_appeal("Pothole", items) == text
+
+
+def test_generate_clarify_result_asks_where_when_the_model_did_not_and_no_place_is_named(monkeypatch):
+    monkeypatch.setattr(
+        real.llm,
+        "complete_json",
+        lambda *a, **k: {"answers": {"period": "Last 2 months"}, "questions": []},
+    )
+
+    result = real.generate_clarify_result("The road outside my house has been broken for 2 months")
+
+    assert [question.key for question in result.questions] == ["location"]
+    assert result.questions[0].options == []
+
+
+def test_generate_clarify_result_keeps_the_models_own_place_question(monkeypatch):
+    question = {"key": "exactLocation", "question": "Where is it?", "options": []}
+    monkeypatch.setattr(
+        real.llm,
+        "complete_json",
+        lambda *a, **k: {"answers": {"period": "Last 2 months"}, "questions": [question]},
+    )
+
+    result = real.generate_clarify_result("The road near my house has been broken for 2 months")
+
+    assert [question.key for question in result.questions] == ["exactLocation"]
+
+
+def test_a_typed_record_type_matches_the_models_request_by_its_words():
+    item = {"category": "Measurement book", "title": "Copy of the measurement book entries for the repair"}
+
+    assert real._matches_a_chosen_type(item, ["the measurement books of this work"])
+    # An option from the menu still has to appear as such: "report" alone is not a match.
+    assert not real._matches_a_chosen_type({"category": "Completion", "title": "Copy of the completion report"}, ["Inspection report"])

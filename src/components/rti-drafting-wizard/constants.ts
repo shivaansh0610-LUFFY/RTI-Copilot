@@ -37,3 +37,7 @@ export const MULTI_SELECT_SEPARATOR = "; ";
 
 // Matches RECORD_TYPES_KEY in app/services/drafting/mock.py.
 export const RECORD_TYPES_KEY = "recordTypes";
+
+// Matches LOCATION_KEY in app/services/drafting/mock.py: asked, with no options, when the
+// grievance names no road or place. The citizen types it.
+export const LOCATION_KEY = "location";

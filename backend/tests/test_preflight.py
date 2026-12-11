@@ -231,3 +231,81 @@ def test_the_draft_prompt_keeps_inspection_requests_as_they_are():
 
     assert "Section 2(j)" in DRAFT_SYSTEM_PROMPT
     DRAFT_SYSTEM_PROMPT.format(count=1, language="Write in English.")  # still a valid template
+
+
+def test_suggest_title_offers_a_checked_record_wording(monkeypatch):
+    seen = {}
+
+    def fake(system, user, **kwargs):
+        seen["user"] = user
+        return {"title": "Copy of the work order for the repair of Vikas Marg"}
+
+    monkeypatch.setattr(llm, "complete_json", fake)
+
+    suggested = preflight.suggest_title("Potholes on Vikas Marg", "who repaired the road and when")
+
+    assert suggested == "Copy of the work order for the repair of Vikas Marg"
+    assert "Potholes on Vikas Marg" in seen["user"] and "who repaired the road and when" in seen["user"]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"title": "Copy of the work order dated 12 March 2024"},  # invents a date
+        {"title": "Why was the road not repaired"},  # still a "why" question
+        {"title": "who repaired the road and when"},  # nothing better
+        {"title": None},
+        ["not", "an", "object"],
+    ],
+)
+def test_suggest_title_drops_a_wording_that_fails_the_checks(monkeypatch, reply):
+    monkeypatch.setattr(llm, "complete_json", lambda *a, **k: reply)
+
+    assert preflight.suggest_title("Potholes on Vikas Marg", "who repaired the road and when") is None
+
+
+def test_suggest_title_keeps_the_citizens_wording_when_the_model_fails(monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("Groq is down")
+
+    monkeypatch.setattr(llm, "complete_json", broken)
+
+    assert preflight.suggest_title("Potholes on Vikas Marg", "who repaired the road") is None
+
+
+def test_suggest_title_endpoint_offers_nothing_with_the_ai_off(client, case_id):
+    response = client.post(f"/cases/{case_id}/suggest-title", json={"title": "who repaired the road"})
+
+    assert response.status_code == 200
+    assert response.json() == {"suggestedTitle": None}
+
+
+def test_suggest_title_endpoint_uses_the_case_grievance(client, case_id, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "use_llm_drafting", True)
+    monkeypatch.setattr(
+        llm, "complete_json", lambda system, user, **k: {"title": "Copy of the work order for the road repair"}
+    )
+
+    response = client.post(f"/cases/{case_id}/suggest-title", json={"title": "who repaired the road"})
+
+    assert response.json() == {"suggestedTitle": "Copy of the work order for the road repair"}
+
+
+def test_suggest_title_endpoint_rejects_an_empty_title(client, case_id):
+    assert client.post(f"/cases/{case_id}/suggest-title", json={"title": ""}).status_code == 422
+
+
+def test_suggest_title_is_told_the_place_the_citizen_typed(monkeypatch):
+    seen = {}
+
+    def fake(system, user, **kwargs):
+        seen["user"] = user
+        return {"title": "Copy of the work order for the repair of Vikas Marg"}
+
+    monkeypatch.setattr(llm, "complete_json", fake)
+
+    preflight.suggest_title("The road outside my colony is broken", "who repaired it", place="Vikas Marg")
+
+    assert "Place given by the citizen: Vikas Marg" in seen["user"]

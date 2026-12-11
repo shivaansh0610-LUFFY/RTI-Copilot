@@ -7,6 +7,7 @@ signatures so the routers don't change.
 import re
 
 from app.schemas import ClarifyQuestion, ClarifyResult, InformationRequest, PublicSource
+from app.services.pio_review import has_place
 
 DEFAULT_AUTHORITY = "Public Works Department (PWD), Ward Division Office"
 
@@ -17,6 +18,19 @@ PERIOD_OPTIONS = ["Last 6 months", "Last 1 year", "Last 2 years", "More than 2 y
 # key so both paths agree on it). Chosen options are joined with "; " in the answer.
 RECORD_TYPES_KEY = "recordTypes"
 RECORD_TYPES_SEPARATOR = "; "
+
+# Asked whenever the grievance names no road or place: only the citizen knows where it is, so
+# it has no options, and the citizen types the answer. Its answer goes into every request title,
+# which is also what the public info lookup reads to find the road.
+LOCATION_KEY = "location"
+
+
+def location_question() -> ClarifyQuestion:
+    return ClarifyQuestion(
+        key=LOCATION_KEY,
+        question="Where exactly is the problem? Type the road name or a nearby landmark.",
+        options=[],
+    )
 
 # What each record type actually asks for, keyed by the option text offered in the clarifying
 # question -- so decompose_grievance can turn a choice directly into a request, deterministically.
@@ -122,6 +136,9 @@ def generate_clarify_result(grievance: str) -> ClarifyResult:
     answers: dict[str, str] = {}
     questions: list[ClarifyQuestion] = []
 
+    if not has_place(grievance):
+        questions.append(location_question())
+
     period = _detected_period(grievance)
     if period:
         answers["period"] = period
@@ -157,26 +174,41 @@ def decompose_grievance(
     _grievance: str, clarification: dict[str, str]
 ) -> list[InformationRequest]:
     period = clarification.get("period", "Last 1 year")
-    chosen = [
-        part.strip()
-        for part in clarification.get(RECORD_TYPES_KEY, "").split(RECORD_TYPES_SEPARATOR)
-        if part.strip() in RECORD_TYPE_REQUESTS
-    ]
+    location = clarification.get(LOCATION_KEY, "").strip()
+    parts = [part.strip() for part in clarification.get(RECORD_TYPES_KEY, "").split(RECORD_TYPES_SEPARATOR)]
+    chosen = [part for part in parts if part in RECORD_TYPE_REQUESTS]
+    # What the citizen typed instead of (or as well as) picking an option.
+    typed = [part for part in parts if part and part not in RECORD_TYPE_REQUESTS]
     # No record-type question was asked (e.g. a follow-up skips Clarify) -- keep the old,
     # unconditional set of three so that path is unaffected.
-    types = chosen or list(RECORD_TYPE_REQUESTS)[:3]
+    types = chosen or ([] if typed else list(RECORD_TYPE_REQUESTS)[:3])
+    titled = [(RECORD_TYPE_REQUESTS[record_type], RECORD_TYPE_REQUESTS[record_type]["title"]) for record_type in types]
+    titled += [({"category": "Other records", "quality": "good"}, typed_record_title(text)) for text in typed]
     return [
         InformationRequest(
             id=f"RQ-{index:03d}",
-            category=RECORD_TYPE_REQUESTS[record_type]["category"],
-            title=RECORD_TYPE_REQUESTS[record_type]["title"],
+            category=details["category"],
+            title=f"{title} (location: {location})" if location else title,
             authority=DEFAULT_AUTHORITY,
             period=period,
-            quality=RECORD_TYPE_REQUESTS[record_type]["quality"],
+            quality=details["quality"],
             source="generated",
         )
-        for index, record_type in enumerate(types, start=1)
+        for index, (details, title) in enumerate(titled, start=1)
     ]
+
+
+_ALREADY_A_RECORD_REQUEST = re.compile(r"^\s*(certified\s+)?(cop(y|ies)|details|records?|list)\s+of\b", re.IGNORECASE)
+
+
+def typed_record_title(text: str) -> str:
+    """A record type the citizen typed, worded as a request for a copy of it."""
+    text = " ".join(text.split()).rstrip(".")
+    if _ALREADY_A_RECORD_REQUEST.match(text):
+        return text[0].upper() + text[1:]
+    # "Muster roll" -> "Copy of the muster roll"; an acronym such as "MB entries" stays as typed.
+    first = text if text[1:2].isupper() else text[0].lower() + text[1:]
+    return f"Copy of the {first}"
 
 
 def check_public_info(requests: list[InformationRequest]) -> list[InformationRequest]:
