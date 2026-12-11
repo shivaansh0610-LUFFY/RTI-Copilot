@@ -1220,6 +1220,7 @@ function OfficialWebSearch({
   onRetry: () => void;
   onRemove?: () => void;
 }) {
+  const [showAll, setShowAll] = useState(false);
   if (!state || state.kind === "searching") {
     return (
       <p className="mt-3 inline-flex items-center gap-1.5 text-[13px] text-ink-3">
@@ -1256,23 +1257,33 @@ function OfficialWebSearch({
       <p className="mt-0.5 text-xs text-muted">
         Not checked by us: open each one and see if it really has what you asked for.
       </p>
-      <ul className="mt-2 flex flex-col gap-2">
-        {leads.map((lead) => (
-          <li key={lead.url}>
+      <ul className="mt-2.5 flex flex-col gap-2.5">
+        {(showAll ? leads : leads.slice(0, LEADS_SHOWN)).map((lead) => (
+          <li key={lead.url} className="min-w-0">
             <a
               href={lead.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-medium text-ink-blue underline underline-offset-2"
+              title={lead.url}
+              className="flex min-w-0 items-center gap-1 font-medium text-ink-blue underline underline-offset-2"
             >
-              {lead.title}
-              <ExternalLink size={11} />
+              <span className="truncate">{leadLabel(lead)}</span>
+              <ExternalLink size={11} className="shrink-0" />
             </a>
-            <span className="block break-all text-xs text-muted">{hostOf(lead.url)}</span>
-            {lead.snippet && <span className="mt-0.5 block text-xs text-ink-3">{lead.snippet}</span>}
+            <span className="block truncate text-xs text-muted">{hostOf(lead.url)}</span>
+            {lead.snippet && <span className="mt-0.5 line-clamp-2 text-xs text-ink-3">{lead.snippet}</span>}
           </li>
         ))}
       </ul>
+      {leads.length > LEADS_SHOWN && (
+        <button
+          type="button"
+          onClick={() => setShowAll(!showAll)}
+          className="mt-2 text-xs font-medium text-ink-blue underline underline-offset-2"
+        >
+          {showAll ? "Show fewer" : `Show ${leads.length - LEADS_SHOWN} more`}
+        </button>
+      )}
       <RemoveIfFound onRemove={onRemove} />
     </div>
   );
@@ -1296,6 +1307,27 @@ function RemoveIfFound({ onRemove }: { onRemove?: () => void }) {
       )}
     </p>
   );
+}
+
+// How many found pages a card shows before "Show more": the rest only crowd the request.
+const LEADS_SHOWN = 2;
+
+// A page's title, or for a bare file (the title is just its address or file name), the file
+// name made readable: "Completed-Project-30-06-2024.pdf" -> "Completed Project 30 06 2024 (PDF)".
+function leadLabel(lead: { title: string; url: string }): string {
+  const title = lead.title.trim();
+  const isAddress = !title || /^https?:\/\//i.test(title);
+  const isFileName = /^[\w.-]+$/.test(title) && !/\s/.test(title);
+  if (!isAddress && !isFileName) return title;
+  let file = "";
+  try {
+    file = decodeURIComponent(new URL(lead.url).pathname.split("/").filter(Boolean).pop() ?? "");
+  } catch {
+    return title || lead.url;
+  }
+  const pdf = /\.pdf$/i.test(file);
+  const words = file.replace(/\.[a-z0-9]{2,4}$/i, "").replace(/[_-]+/g, " ").trim();
+  return words ? `${words}${pdf ? " (PDF)" : ""}` : hostOf(lead.url);
 }
 
 function hostOf(url: string): string {

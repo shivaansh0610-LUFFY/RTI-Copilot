@@ -100,3 +100,24 @@ test("the server's reason is shown when it cannot search, with a retry", async (
   expect(await screen.findByText(/no pages on official/i)).toBeTruthy();
   expect(searchMock).toHaveBeenCalledTimes(2);
 });
+
+test("a long list shows two pages first, and file links get a readable name", async () => {
+  const lead = (n: number) => ({
+    title: `https://ncrpb.nic.in/pdf_files/Completed-Project-${n}.pdf`,
+    url: `https://ncrpb.nic.in/pdf_files/Completed-Project-${n}.pdf`,
+    snippet: "",
+  });
+  searchMock.mockResolvedValue({
+    leads: [lead(1), lead(2), lead(3), { title: "03_pppacMinutes_11_10_06", url: "https://www.pppinindia.gov.in/x/03_pppacMinutes_11_10_06", snippet: "" }],
+    searchedAt: "2026-12-08T09:00:00Z",
+    fromCache: false,
+  });
+  renderStep([NOT_FOUND]);
+
+  expect(await screen.findByRole("link", { name: "Completed Project 1 (PDF)" })).toBeTruthy();
+  expect(screen.getAllByRole("link")).toHaveLength(2);
+
+  fireEvent.click(screen.getByRole("button", { name: "Show 2 more" }));
+  expect(screen.getAllByRole("link")).toHaveLength(4);
+  expect(screen.getByRole("link", { name: "03 pppacMinutes 11 10 06" })).toBeTruthy();
+});
